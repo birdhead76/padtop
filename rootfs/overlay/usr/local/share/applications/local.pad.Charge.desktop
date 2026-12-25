@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Charge Status
+Name[ko]=충전 상태
+Comment=Charger, battery and charging driver status
+Comment[ko]=충전기, 배터리, 충전 드라이버 상태
+Exec=/usr/local/bin/pad-charge
+Icon=local.pad.Charge
+Categories=System;Monitor;
+Keywords=charge;battery;충전;배터리;
+StartupNotify=true

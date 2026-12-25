@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Steam
+Comment=Steam (arm64)
+Exec=/usr/local/bin/steam-pad %U
+Icon=/usr/local/share/pixmaps/steam-pad.png
+Terminal=false
+Categories=Game;
+MimeType=x-scheme-handler/steam;
+StartupWMClass=steam

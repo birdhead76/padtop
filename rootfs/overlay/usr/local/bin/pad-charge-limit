@@ -1,0 +1,104 @@
+#!/usr/bin/python3 -I
+"""Stop charging at a limit (default 85%) to spare the battery.
+
+pad-charge-limit          show the state
+pad-charge-limit 85       set the limit (50-100, 100 = no limit)
+pad-charge-limit once     charge to 100% this time, until the charger is unplugged
+pad-charge-limit --daemon (root, pad-charge-limit.service)
+
+It only uses the charger driver's charge_behaviour. The tablet keeps running
+from the charger while charging is held, and the driver's own safety checks stay.
+"""
+import glob
+import os
+import signal
+import sys
+import time
+
+PSY = os.environ.get("PAD_PSY_DIR", "/sys/class/power_supply")
+CONF = os.environ.get("PAD_LIMIT_DIR", "/var/lib/pad-charge-limit")
+DEFAULT, BACK = 85, 5  # start again 5% below the limit
+CHG = PSY + "/pm8150b-charger/"
+
+
+def read(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def limit():
+    try:
+        v = int(read(CONF + "/limit", str(DEFAULT)))
+    except ValueError:
+        return DEFAULT
+    return v if 50 <= v <= 100 else DEFAULT
+
+
+def percent():
+    try:
+        return int(read(glob.glob(PSY + "/mm8013/capacity")[0]))
+    except (IndexError, ValueError):
+        return None
+
+
+def held():
+    return "[inhibit-charge]" in read(CHG + "charge_behaviour")
+
+
+def hold(on):
+    if held() == on:
+        return
+    try:
+        with open(CHG + "charge_behaviour", "w") as f:
+            f.write("inhibit-charge" if on else "auto")
+        print("charging held" if on else "charging allowed", f"{percent()}%", flush=True)
+    except OSError as e:
+        print("charge_behaviour:", e, flush=True)
+
+
+def step():
+    online = read(CHG + "online", "0") != "0"
+    once = CONF + "/once"
+    if not online and os.path.exists(once):
+        os.unlink(once)
+    pct, lim = percent(), limit()
+    if pct is None or lim >= 100 or os.path.exists(once):
+        hold(False)
+    elif pct >= lim:
+        hold(True)
+    elif pct <= lim - BACK or not online:
+        # unplugged below the limit: the next charge starts at once
+        hold(False)
+
+
+def main(a):
+    if a == ["--daemon"]:
+        def stop(*_):
+            hold(False)  # never leave the battery unable to charge
+            sys.exit(0)
+        signal.signal(signal.SIGTERM, stop)
+        signal.signal(signal.SIGINT, stop)
+        while True:
+            step()
+            time.sleep(10)
+    if a == ["once"]:
+        if read(CHG + "online", "0") == "0":
+            sys.exit("충전기를 먼저 꽂아 주세요.")
+        open(CONF + "/once", "w").close()
+        print("이번에는 100%까지 충전합니다. 충전기를 빼면 다시 제한됩니다.")
+    elif len(a) == 1 and a[0].isdigit() and 50 <= int(a[0]) <= 100:
+        with open(CONF + "/limit", "w") as f:
+            f.write(a[0] + "\n")
+        print(f"충전 제한: {a[0]}%")
+    elif a:
+        sys.exit(__doc__)
+    else:
+        print(f"제한 {limit()}%, 지금 {percent()}%,", "충전 멈춤(배터리 보호)" if held() else "충전 허용",
+              "(이번만 100%)" if os.path.exists(CONF + "/once") else "")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -1,0 +1,8 @@
+[Unit]
+Description=Stop charging at the chosen battery level
+[Service]
+ExecStart=/usr/local/bin/pad-charge-limit --daemon
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target

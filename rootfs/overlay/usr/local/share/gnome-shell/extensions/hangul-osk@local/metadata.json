@@ -1,0 +1,9 @@
+{
+  "uuid": "hangul-osk@local",
+  "name": "Hangul OSK",
+  "description": "한글 입력 중이면 터미널, 주소, 이메일 칸에서도 화면 키보드에 한글을 표시한다.",
+  "shell-version": [
+    "50"
+  ],
+  "version": 1
+}

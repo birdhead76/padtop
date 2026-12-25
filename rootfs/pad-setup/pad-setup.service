@@ -1,0 +1,12 @@
+[Unit]
+Description=TB371FC zram and Bluetooth address
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/pad-setup.sh
+
+[Install]
+WantedBy=multi-user.target

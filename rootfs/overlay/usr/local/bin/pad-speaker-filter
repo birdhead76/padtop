@@ -1,0 +1,28 @@
+#!/bin/bash
+# 스피커 보정(filter-chain)을 켜고 끈다. 선택은 재부팅 뒤에도 유지된다.
+# 사용: pad-speaker-filter [on|off|toggle|status]
+OFF="$HOME/.config/pad-speaker-filter-off"
+say() {
+    echo "$1"
+    [ "$QUIET" = 1 ] || gdbus call --session -d org.freedesktop.Notifications \
+        -o /org/freedesktop/Notifications -m org.freedesktop.Notifications.Notify \
+        -- 'Speaker filter' 0 audio-speakers-symbolic "$1" "$2" '[]' '{}' 3000 >/dev/null 2>&1
+}
+state() { systemctl --user is-active --quiet filter-chain && echo on || echo off; }
+turn_on() {
+    rm -f "$OFF"
+    systemctl --user start filter-chain
+    [ "$(state)" = on ] && say '스피커 보정 켜짐' '큰 소리에서 갈라지는 것을 줄입니다.' || { say '스피커 보정을 켜지 못함' ''; exit 1; }
+}
+turn_off() {
+    mkdir -p "$HOME/.config"; touch "$OFF"
+    systemctl --user stop filter-chain
+    say '스피커 보정 꺼짐' '음량을 크게 하면 소리가 갈라질 수 있습니다.'
+}
+case "${1:-toggle}" in
+    on) turn_on ;;
+    off) turn_off ;;
+    toggle) if [ "$(state)" = on ]; then turn_off; else turn_on; fi ;;
+    status) state ;;
+    *) echo '사용: pad-speaker-filter [on|off|toggle|status]' >&2; exit 2 ;;
+esac

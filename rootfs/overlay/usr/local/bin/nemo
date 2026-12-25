@@ -1,0 +1,8 @@
+#!/bin/sh
+# Nemo with touch support: long press = right click, drag = scroll.
+# Off: PAD_LONGPRESS_OFF=1 nemo, or remove this file. Source: tools/gtk3-longpress
+L=/usr/local/lib/pad-longpress/libpad-longpress.so
+if [ -r "$L" ]; then
+	export LD_PRELOAD="$L${LD_PRELOAD:+:$LD_PRELOAD}" GTK_MODULES="$L${GTK_MODULES:+:$GTK_MODULES}"
+fi
+exec /usr/bin/nemo "$@"

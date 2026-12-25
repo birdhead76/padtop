@@ -1,0 +1,10 @@
+[Unit]
+Description=Bring the accelerometer back after suspend
+After=suspend.target
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/pad-resume
+
+[Install]
+WantedBy=suspend.target

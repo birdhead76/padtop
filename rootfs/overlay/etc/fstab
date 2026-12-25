@@ -1,0 +1,9 @@
+LABEL=tbroot / ext4 noatime,x-systemd.growfs 0 1
+# 내부 저장소(UFS userdata). 없으면 SD의 원래 폴더로 그대로 부팅한다
+LABEL=tbdata /mnt/data ext4 noatime,nofail,x-systemd.device-timeout=10s,x-systemd.before=local-fs.target 0 2
+/mnt/data/opt /opt none bind,nofail,x-systemd.requires-mounts-for=/mnt/data,x-systemd.before=local-fs.target 0 0
+/mnt/data/local /usr/local none bind,nofail,x-systemd.requires-mounts-for=/mnt/data,x-systemd.before=local-fs.target 0 0
+/mnt/data/data /data none bind,nofail,x-systemd.requires-mounts-for=/mnt/data,x-systemd.before=local-fs.target 0 0
+/mnt/data/data/flatpak /var/lib/flatpak none bind,nofail,x-systemd.requires-mounts-for=/mnt/data,x-systemd.before=local-fs.target 0 0
+/mnt/data/data/system/journal /var/log/journal none bind,nofail,x-systemd.requires-mounts-for=/mnt/data,x-systemd.before=local-fs.target 0 0
+/mnt/data/data/system/coredump /var/lib/systemd/coredump none bind,nofail,x-systemd.requires-mounts-for=/mnt/data,x-systemd.before=local-fs.target 0 0

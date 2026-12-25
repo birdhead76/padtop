@@ -1,0 +1,13 @@
+Allow scales in tenths. On the 2944x1840 panel this adds 230% (exactly 1280x800).
+
+--- a/src/backends/meta-monitor.c	2026-12-25 14:46:21.361520227 +0900
++++ b/src/backends/meta-monitor.c	2026-12-25 14:46:21.378520500 +0900
+@@ -30,7 +30,7 @@
+ #include "backends/meta-backlight-private.h"
+ #include "core/boxes-private.h"
+ 
+-#define MAX_DENOMINATOR 4
++#define MAX_DENOMINATOR 10
+ #define MIN_INTEGER_SCALE 1
+ #define MAX_INTEGER_SCALE 4
+ #define MINIMUM_LOGICAL_AREA (800 * 480)

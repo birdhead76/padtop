@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="model/step">
+    <comment>STEP CAD model</comment>
+    <comment xml:lang="ko">STEP CAD 모델</comment>
+    <glob pattern="*.step" weight="80"/>
+    <glob pattern="*.stp" weight="80"/>
+  </mime-type>
+</mime-info>

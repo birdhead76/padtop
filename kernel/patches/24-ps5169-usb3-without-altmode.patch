@@ -1,0 +1,22 @@
+diff --git a/drivers/usb/typec/mux/ps5169.c b/drivers/usb/typec/mux/ps5169.c
+index 47dcfb860..64afc97c2 100644
+--- a/drivers/usb/typec/mux/ps5169.c
++++ b/drivers/usb/typec/mux/ps5169.c
+@@ -309,7 +309,16 @@ static int ps5169_switch_set(struct typec_switch_dev *sw, enum typec_orientation
+ 		return -EINVAL;
+ 
+ 	mutex_lock(&ps5169->lock);
+-	mode = orientation == TYPEC_ORIENTATION_NONE ? TYPEC_STATE_SAFE : ps5169->mode;
++	/*
++	 * The Type-C core only signals plain USB mode to muxes, never to
++	 * retimers, so an attached cable without an altmode means USB 3.
++	 */
++	if (orientation == TYPEC_ORIENTATION_NONE)
++		mode = TYPEC_STATE_SAFE;
++	else if (ps5169->mode == TYPEC_STATE_SAFE)
++		mode = TYPEC_STATE_USB;
++	else
++		mode = ps5169->mode;
+ 	svid = orientation == TYPEC_ORIENTATION_NONE ? 0 : ps5169->svid;
+ 
+ 	if (orientation != TYPEC_ORIENTATION_NONE) {

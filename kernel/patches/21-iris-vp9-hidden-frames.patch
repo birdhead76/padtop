@@ -1,0 +1,23 @@
+--- pa/iris_hfi_gen1_response.c	2026-12-24 04:23:41.808874308 +0900
++++ pb/iris_hfi_gen1_response.c	2026-12-24 04:23:41.810874346 +0900
+@@ -516,6 +516,20 @@
+ 		break;
+ 	}
+ 
++	/*
++	 * A frame the stream does not display (VP9 show_frame=0) comes back as
++	 * DROP_FRAME without a picture. Give the buffer straight back to the
++	 * firmware instead of returning it to userspace as an error.
++	 */
++	if (inst->domain == DECODER && (hfi_flags & HFI_BUFFERFLAG_DROP_FRAME) &&
++	    !(hfi_flags & HFI_BUFFERFLAG_EOS) && !iris_drain_pending(inst) &&
++	    !iris_drc_pending(inst)) {
++		buf->attr &= ~BUF_ATTR_QUEUED;
++		buf->data_size = 0;
++		if (!iris_queue_buffer(inst, buf))
++			return;
++	}
++
+ 	buf->attr &= ~BUF_ATTR_QUEUED;
+ 	buf->attr |= BUF_ATTR_DEQUEUED;
+ 	buf->attr |= BUF_ATTR_BUFFER_DONE;

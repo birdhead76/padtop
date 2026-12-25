@@ -1,0 +1,29 @@
+#!/usr/bin/python3 -I
+# 지금 화면이 몇 번 돌아가 있는지(0~3)를 $XDG_RUNTIME_DIR/pad-screen-rotation에 적는다.
+# PipeWire 카메라 플러그인(tools/camera-rotate)이 읽어서 카메라 방향을 맞춘다.
+import os
+from gi.repository import Gio, GLib
+
+NAME, PATH = 'org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig'
+out = os.path.join(os.environ['XDG_RUNTIME_DIR'], 'pad-screen-rotation')
+bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+
+
+def update(*_):
+    try:
+        state = bus.call_sync(NAME, PATH, NAME, 'GetCurrentState', None, None, 0, 3000).unpack()
+    except GLib.Error as e:
+        print(e.message, flush=True)
+        return
+    for x, y, scale, transform, primary, monitors, props in state[2]:
+        if any(m[0].startswith(('DSI', 'eDP')) for m in monitors):
+            with open(out + '.new', 'w') as f:
+                f.write(str(transform & 3))
+            os.replace(out + '.new', out)
+            return
+
+
+bus.signal_subscribe(NAME, NAME, 'MonitorsChanged', PATH, None, 0, update)
+Gio.bus_watch_name_on_connection(bus, NAME, 0, update, None)
+update()
+GLib.MainLoop().run()

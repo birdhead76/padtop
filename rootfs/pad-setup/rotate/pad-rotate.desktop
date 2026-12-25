@@ -1,0 +1,25 @@
+[Desktop Entry]
+Type=Application
+Name=화면 회전
+Name[en]=Rotate Screen
+Comment=가로와 세로를 바꾼다
+Exec=/home/pad/.local/bin/pad-rotate
+Icon=/home/pad/.local/share/icons/pad-rotate.svg
+Categories=Utility;
+StartupNotify=false
+Actions=portrait2;flip;normal;
+
+[Desktop Action portrait2]
+Name=반대쪽 세로
+Name[en]=Portrait (other side)
+Exec=/home/pad/.local/bin/pad-rotate 270
+
+[Desktop Action flip]
+Name=가로 뒤집기
+Name[en]=Landscape (upside down)
+Exec=/home/pad/.local/bin/pad-rotate 180
+
+[Desktop Action normal]
+Name=원래대로
+Name[en]=Normal
+Exec=/home/pad/.local/bin/pad-rotate normal

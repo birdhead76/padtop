@@ -1,0 +1,14 @@
+/* pad: finger-sized window buttons (close, maximise, minimise) */
+headerbar button.titlebutton,
+.titlebar button.titlebutton {
+	min-width: 40px;
+	min-height: 40px;
+	padding: 0;
+	margin: 0 2px;
+	-gtk-icon-transform: scale(1.25);
+}
+
+/* pad: menu lines tall enough for a finger */
+menu menuitem, .menu menuitem, .context-menu menuitem {
+	min-height: 30px;
+}

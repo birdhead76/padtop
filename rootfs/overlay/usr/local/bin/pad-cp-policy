@@ -1,0 +1,377 @@
+#!/usr/bin/python3 -I
+# pad-cp-policy: USB PD PPS voltage control for the SMB1396 charge pump of the
+# TB371FC. After the idea of q706f-cp-policy (stoicocimihaita/
+# ubuntu-desktop-lenovo-q706f), rewritten for one pump and a voltage loop.
+#
+# The pump puts half of the input voltage straight on the battery, so the
+# charger has to deliver a little more than twice the battery voltage. This
+# program asks for that voltage; the kernel driver has its own limits and
+# switches the pump off when this program stops writing.
+#
+#   pad-cp-policy             print the state, change nothing
+#   pad-cp-policy --pps-test  step the PPS voltage with the pump off
+#   pad-cp-policy --run       run the pump (module needs allow_enable=1)
+
+import argparse
+import glob
+import os
+import signal
+import sys
+import time
+
+CLS = '/sys/class/power_supply'
+CP = CLS + '/smb1396-cp'
+BAT = CLS + '/mm8013'
+CHG = CLS + '/pm8150b-charger'
+TCPM = CLS + '/tcpm-source-psy-*'
+VBUS = '/sys/bus/iio/devices/iio:device*/in_voltage_usb_in_v_input'     # uV
+
+VSTEP = 20000                   # PPS voltage step, uV
+MARGIN_START = 200000           # first contract: 2 x VBAT + this
+MARGIN_MAX = 900000             # the driver stops at 1000000
+MARGIN_MIN = 100000             # the driver stops at 50000
+VBUS_MAX = 10000000
+MAIN_ICL = 500000               # left to the PM8150B by its driver
+ADAPTER_EXTRA = 300000
+ADAPTER_MIN = 1500000
+ILIM_MIN = 1000000
+ILIM_MAX = 2000000
+TARGET_START = 2500000          # battery current
+TARGET_MAX = 4000000
+TARGET_STEP = 250000
+TARGET_END = 2250000            # below this the PM8150B alone does as well
+RAMP_S = 5.0
+OVER = 100000
+SOC_STOP = 85
+VBAT_TAPER = 4300000            # less current from here; the driver stops at 4350000
+TEMP_MIN, TEMP_WARM, TEMP_STOP = 16.0, 37.0, 39.0
+DIE_WARM = 70.0
+LOOP_S = 1.0
+SETTLE_S = 8.0                  # after plugging in, the battery voltage rises
+KEEPALIVE_S = 5.0               # a source drops PPS after about 10 s
+
+
+class Sysfs:
+    """The only place that touches the machine; the tests replace it."""
+
+    def read(self, path):
+        try:
+            with open(path) as f:
+                return f.read().strip()
+        except OSError:
+            return None
+
+    def write(self, path, value):
+        try:
+            with open(path, 'w') as f:
+                f.write(str(value))
+            return True
+        except OSError as e:
+            print('write %s = %s: %s' % (path, value, e.strerror), flush=True)
+            return False
+
+    def find(self, pattern):
+        return (sorted(glob.glob(pattern)) or [None])[0]
+
+    def now(self):
+        return time.monotonic()
+
+    def sleep(self, s):
+        time.sleep(s)
+
+
+class Policy:
+    def __init__(self, io, log=None):
+        self.io = io
+        self.out = log or (lambda m: print(m, flush=True))
+        self.tcpm = io.find(TCPM)
+        self.active = False
+        self.latched = None     # reason; cleared by unplugging
+        self.vbus = self.adapter = self.target = 0
+        self.sent = (None, None)
+        self.last_req = self.last_ramp = 0.0
+        self.plugged = None
+
+    # reading ------------------------------------------------------------
+
+    def num(self, path):
+        v = self.io.read(path)
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return None
+
+    def battery(self):
+        """(uV, uA into the battery, percent, degC), or None"""
+        v = [self.num(BAT + '/' + n)
+             for n in ('voltage_now', 'current_now', 'capacity', 'temp')]
+        if None in v:
+            return None
+        return v[0], -v[1], v[2], v[3] / 10.0   # mm8013: charging is negative
+
+    def pump(self):
+        out = {}
+        for line in (self.io.read(CP + '/pump_status') or '').splitlines():
+            k, _, v = line.partition('=')
+            out[k] = v
+        return out
+
+    def online(self):
+        return self.num(self.tcpm + '/online') if self.tcpm else None
+
+    def has_pps(self):
+        sel = (self.io.read(self.tcpm + '/usb_type') or '') if self.tcpm else ''
+        return '[PD_PPS]' in sel or '[PD_PPS_SPR_AVS]' in sel
+
+    def veto(self, bat):
+        if bat is None:
+            return 'fuel gauge unreadable'
+        vbat, _, soc, temp = bat
+        if soc >= SOC_STOP:
+            return 'battery at %d %%' % soc
+        if not TEMP_MIN <= temp <= TEMP_STOP:
+            return 'battery temperature %.1f C' % temp
+        return None
+
+    # PPS ----------------------------------------------------------------
+
+    def request(self):
+        """Send what changed; repeat the voltage as a keep-alive."""
+        vbus, adapter = self.vbus, self.adapter
+        steps = []
+        if adapter != self.sent[1]:
+            steps.append(('current_now', adapter))
+        if vbus != self.sent[0] or not steps:
+            steps.append(('voltage_now', vbus))
+        for name, value in steps:
+            if not self.io.write(self.tcpm + '/' + name, value):
+                return False
+        self.sent = (vbus, adapter)
+        self.last_req = self.io.now()
+        return True
+
+    def pps_on(self, vbus, adapter):
+        self.vbus, self.adapter, self.sent = vbus, adapter, (None, None)
+        if not self.io.write(self.tcpm + '/online', 2):
+            return 'charger refused PPS'
+        limit = self.num(self.tcpm + '/current_max')
+        vmax = self.num(self.tcpm + '/voltage_max')
+        if not limit or not vmax or limit < ADAPTER_MIN or vmax < vbus:
+            return 'PPS range too small (%s uV, %s uA)' % (vmax, limit)
+        self.limit, self.vmax = limit, min(vmax, VBUS_MAX)
+        self.adapter = min(adapter, limit)
+        if not self.request():
+            return 'PPS request refused'
+        return None
+
+    def pps_off(self):
+        if self.online() == 2:
+            for _ in range(5):
+                if self.io.write(self.tcpm + '/online', 1):
+                    return
+                self.io.sleep(0.3)
+
+    # pump ---------------------------------------------------------------
+
+    def plan(self):
+        """Adapter current and pump limit for the battery current target."""
+        pump_in = max((self.target - 900000) // 2, 750000)
+        self.adapter = min(max(pump_in + MAIN_ICL + ADAPTER_EXTRA, ADAPTER_MIN),
+                           self.limit) // 50000 * 50000
+        return min(max(pump_in + 250000, ILIM_MIN), ILIM_MAX)
+
+    def start(self, bat):
+        self.target = TARGET_START
+        vbus = (2 * bat[0] + MARGIN_START) // VSTEP * VSTEP + VSTEP
+        self.out('start: battery %d mV, asking for %d mV' % (bat[0] // 1000, vbus // 1000))
+        why = self.pps_on(vbus, ADAPTER_MIN)
+        if why:
+            return self.stop(why)
+        ilim = self.plan()
+        if not self.request():
+            return self.stop('PPS request refused')
+        self.io.sleep(0.5)
+        # The battery voltage moved with the input: ask again just before
+        bat = self.battery()
+        why = self.veto(bat)
+        if why:
+            return self.stop(why)
+        self.vbus = (2 * bat[0] + MARGIN_START) // VSTEP * VSTEP + VSTEP
+        if self.vbus > self.vmax or not self.request():
+            return self.stop('PPS request refused')
+        if not self.io.write(CP + '/input_current_limit', ilim) or \
+           not self.io.write(CP + '/online', 1):
+            return self.stop('pump refused (%s)' % self.pump().get('off_reason'))
+        self.active = True
+        self.last_ramp = self.io.now()
+
+    def stop(self, why, latch=True):
+        """Pump first, voltage afterwards."""
+        self.io.write(CP + '/online', 0)
+        self.pps_off()
+        self.active = False
+        if latch:
+            self.latched = why
+        self.out('stop: %s' % why)
+
+    def step(self):
+        if not self.online():
+            self.plugged = None
+            return self.stop('unplugged', latch=False)
+        st = self.pump()
+        if st.get('enabled') != '1':
+            why = st.get('off_reason')
+            return self.stop('driver: %s' % why, latch=why != 'suspend')
+        if self.online() != 2:
+            return self.stop('PPS contract lost')
+        bat = self.battery()
+        why = self.veto(bat)
+        if why:
+            return self.stop(why)
+        vbat, ibat, soc, temp = bat
+        now = self.io.now()
+        die = self.num(CP + '/temp')
+        warm = temp >= TEMP_WARM or (die is not None and die / 10.0 >= DIE_WARM)
+        switching = st.get('switching') == '1'
+
+        if now - self.last_ramp >= RAMP_S:
+            self.last_ramp = now
+            if vbat >= VBAT_TAPER:
+                self.target = min(self.target, ibat) - TARGET_STEP
+                if self.target < TARGET_END:
+                    return self.stop('nearly full, PM8150B finishes')
+            elif warm:
+                self.target = max(self.target - TARGET_STEP, TARGET_END)
+            elif switching and self.target < TARGET_MAX and ibat > self.target - 400000:
+                self.target += TARGET_STEP
+
+        if st.get('win_ov') == '1' or st.get('ilim') == '1' or \
+           ibat > self.target + 3 * OVER:
+            self.vbus -= 2 * VSTEP
+        elif ibat > self.target + OVER:
+            self.vbus -= VSTEP
+        elif not switching:
+            self.vbus += 2 * VSTEP
+        elif ibat < self.target - OVER:
+            self.vbus += VSTEP
+        # Always within the driver's window around twice the battery voltage
+        lo = -(-(2 * vbat + MARGIN_MIN) // VSTEP) * VSTEP
+        hi = min(2 * vbat + MARGIN_MAX, self.vmax) // VSTEP * VSTEP
+        self.vbus = max(lo, min(hi, self.vbus))
+
+        ilim = self.plan()
+        self.out('battery %d mV %d mA %d %% %.1f C | asking %d mV %d mA | target %d mA | die %s | %s' % (
+            vbat // 1000, ibat // 1000, soc, temp, self.vbus // 1000,
+            self.adapter // 1000, self.target // 1000,
+            '-' if die is None else '%.1f C' % (die / 10.0),
+            'switching' if switching else 'waiting'))
+        # Every pass: this write is also the driver's sign of life
+        if not self.io.write(CP + '/input_current_limit', ilim):
+            return self.stop('pump write failed')
+        if (self.vbus, self.adapter) != self.sent or now - self.last_req >= KEEPALIVE_S:
+            if not self.request() and not self.request():
+                return self.stop('PPS request failed')
+
+    def once(self):
+        """One pass of the main loop."""
+        if self.active:
+            return self.step()
+        if not self.online():
+            self.latched = self.plugged = None
+            return
+        if self.plugged is None:
+            self.plugged = self.io.now()
+        if self.latched or not self.has_pps() or \
+           self.io.now() - self.plugged < SETTLE_S:
+            return
+        bat = self.battery()
+        if not self.veto(bat) and bat[0] < VBAT_TAPER:
+            self.start(bat)
+
+    # commands -----------------------------------------------------------
+
+    def show(self):
+        bat = self.battery()
+        self.out('charger: online=%s, %s, %s uV %s uA' % (
+            self.online(), 'PPS' if self.has_pps() else 'no PPS',
+            self.num(self.tcpm + '/voltage_now') if self.tcpm else None,
+            self.num(self.tcpm + '/current_now') if self.tcpm else None))
+        self.out('battery: %s' % ('%d mV %d mA %d %% %.1f C' % (
+            bat[0] // 1000, bat[1] // 1000, bat[2], bat[3]) if bat else 'unreadable'))
+        self.out('pump: %s' % ' '.join('%s=%s' % kv for kv in self.pump().items()))
+        self.out('would run: %s' % (
+            'no, no PPS' if not self.has_pps() else
+            'no, %s' % self.veto(bat) if self.veto(bat) else
+            'no, battery voltage' if bat[0] >= VBAT_TAPER else 'yes'))
+        return 0
+
+    def pps_test(self):
+        """Pump off: does the source follow, and does charging go on?"""
+        if self.pump().get('enabled') == '1':
+            self.out('the pump is on, not testing')
+            return 1
+        if not self.has_pps():
+            self.out('this charger has no PPS')
+            return 1
+        vbus = self.io.find(VBUS)
+        bad = 0
+        try:
+            why = self.pps_on(9000000, 2000000)
+            if why:
+                self.out(why)
+                return 1
+            for mv in (9000, 8800, 8600, 8400, 8600, 8800, 9000, 9200, 9000):
+                self.vbus = mv * 1000
+                if not self.request():
+                    self.out('%d mV refused' % mv)
+                    return 1
+                self.io.sleep(2)
+                real = self.num(vbus) if vbus else None
+                real = None if real is None else real // 1000
+                bat = self.battery()
+                ok = self.online() == 2 and self.num(CHG + '/online') == 1 and \
+                    (real is None or abs(real - mv) < 500)
+                bad += not ok
+                self.out('asked %d mV, measured %s mV, battery %s mA: %s' % (
+                    mv, real, bat[1] // 1000 if bat else '?', 'ok' if ok else 'WRONG'))
+            return 1 if bad else 0
+        finally:
+            self.pps_off()
+
+
+def main():
+    ap = argparse.ArgumentParser(description='PPS voltage control for the SMB1396')
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument('--pps-test', action='store_true', help='step the PPS voltage, pump off')
+    g.add_argument('--run', action='store_true', help='run the pump')
+    args = ap.parse_args()
+
+    def term(*_):
+        raise SystemExit(0)
+    signal.signal(signal.SIGTERM, term)
+    signal.signal(signal.SIGINT, term)
+
+    p = Policy(Sysfs())
+    if not args.run and not args.pps_test:
+        return p.show()
+    if os.geteuid():
+        print('needs root')
+        return 1
+    if args.pps_test:
+        return p.pps_test()
+    if not os.path.isdir(CP):
+        print('no SMB1396 driver')
+        return 1
+    try:
+        while True:
+            if not p.tcpm:
+                p.tcpm = p.io.find(TCPM)
+            p.once()
+            time.sleep(LOOP_S)
+    finally:
+        if p.active:
+            p.stop('exiting')
+
+
+if __name__ == '__main__':
+    sys.exit(main())

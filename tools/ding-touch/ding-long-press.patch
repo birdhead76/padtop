@@ -1,0 +1,120 @@
+diff --color -ru a/ding@rastersoft.com/app/desktopGrid.js b/ding@rastersoft.com/app/desktopGrid.js
+--- a/ding@rastersoft.com/app/desktopGrid.js	2026-09-11 21:51:47.000000000 +0900
++++ b/ding@rastersoft.com/app/desktopGrid.js	2026-12-25 16:03:23.336213300 +0900
+@@ -126,6 +126,20 @@
+             this._desktopManager.onReleaseButton(this);
+         });
+ 
++        // A long press with a finger opens the menu, like a right click
++        this._longPress = new Gtk.GestureLongPress({
++            widget: this._eventBox,
++            touch_only: true,
++            propagation_phase: Gtk.PropagationPhase.CAPTURE,
++        });
++        this.connectSignal(this._longPress, 'pressed', (gesture, x, y) => {
++            const event = gesture.get_last_event(gesture.get_last_updated_sequence());
++            const rect = new Gdk.Rectangle({x: Math.floor(x) + 4, y: Math.floor(y) + 4, width: 1, height: 1});
++            const window = this._eventBox.get_window();
++            [x, y] = this.coordinatesLocalToGlobal(x, y);
++            this._desktopManager.onLongPress(x, y, event, this, window, rect);
++        });
++
+         this.connectSignal(this._window, 'key-press-event', (window, event) => {
+             this._desktopManager.onKeyPress(window, event, this);
+         });
+@@ -137,6 +151,10 @@
+         this.updateGridRectangle();
+     }
+ 
++    getFileItems() {
++        return Object.values(this._fileItems).map(i => i[2]);
++    }
++
+     updateGridDescription(desktopDescription) {
+         this._desktopDescription = desktopDescription;
+     }
+diff --color -ru a/ding@rastersoft.com/app/desktopIconItem.js b/ding@rastersoft.com/app/desktopIconItem.js
+--- a/ding@rastersoft.com/app/desktopIconItem.js	2026-09-11 21:51:47.000000000 +0900
++++ b/ding@rastersoft.com/app/desktopIconItem.js	2026-12-25 16:03:23.295212478 +0900
+@@ -358,6 +358,12 @@
+         this._desktopManager.fileItemMenu.showMenu(this, event);
+     }
+ 
++    onLongPress(event) {
++        this._primaryButtonPressed = false;
++        this._clickCount = 0;
++        this._doButtonThreePressed(event);
++    }
++
+     _doButtonOnePressed(event, shiftPressed, controlPressed) {
+         if (this.getClickCount() == 1) {
+             this._primaryButtonPressed = true;
+diff --color -ru a/ding@rastersoft.com/app/desktopManager.js b/ding@rastersoft.com/app/desktopManager.js
+--- a/ding@rastersoft.com/app/desktopManager.js	2026-09-11 21:51:47.000000000 +0900
++++ b/ding@rastersoft.com/app/desktopManager.js	2026-12-25 16:06:10.318566423 +0900
+@@ -697,6 +697,53 @@
+         }
+     }
+ 
++    // Touch: GTK 3 does not know where the finger is, so the place is given
++    popupMenu(menu, event) {
++        const at = this._longPressAt;
++        if (at) {
++            // The finger that opened the menu must not close it when it is lifted
++            let lifted = false;
++            const ids = ['button-release-event', 'touch-event'].map(s => menu.connect(s, (actor, ev) => {
++                const type = ev.get_event_type();
++                if (type === Gdk.EventType.TOUCH_UPDATE) {
++                    return !lifted;
++                }
++                if (lifted || type === Gdk.EventType.TOUCH_BEGIN) {
++                    lifted = true;
++                    return false;
++                }
++                lifted = true;
++                return true;
++            }));
++            const hidden = menu.connect('hide', () => {
++                [...ids, hidden].forEach(id => menu.disconnect(id));
++            });
++            menu.popup_at_rect(at.window, at.rect, Gdk.Gravity.SOUTH_EAST, Gdk.Gravity.NORTH_WEST, event);
++        } else {
++            menu.popup_at_pointer(event);
++        }
++    }
++
++    onLongPress(x, y, event, grid, window, rect) {
++        this.onReleaseButton(grid); // ends the rubber band started by the finger
++        this._clickX = Math.floor(x);
++        this._clickY = Math.floor(y);
++        this._longPressAt = {window, rect};
++        try {
++            const inside = r => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
++            const item = grid.getFileItems().find(i => inside(i.iconRectangle) || inside(i.labelRectangle));
++            if (item) {
++                item.onLongPress(event);
++            } else {
++                this.unselectAll();
++                this._prepareMenu();
++                this.popupMenu(this._menu, event);
++            }
++        } finally {
++            this._longPressAt = null;
++        }
++    }
++
+     _prepareMenu() {
+         let templates = this.templatesMonitor.createMenu();
+         if (templates === null) {
+diff --color -ru a/ding@rastersoft.com/app/fileItemMenu.js b/ding@rastersoft.com/app/fileItemMenu.js
+--- a/ding@rastersoft.com/app/fileItemMenu.js	2026-09-11 21:51:47.000000000 +0900
++++ b/ding@rastersoft.com/app/fileItemMenu.js	2026-12-25 16:03:23.237211315 +0900
+@@ -370,7 +370,7 @@
+         if (atWidget) {
+             this._menu.popup_at_widget(fileItem.container, Gdk.Gravity.CENTER, Gdk.Gravity.NORTH_WEST, event);
+         } else {
+-            this._menu.popup_at_pointer(event);
++            this._desktopManager.popupMenu(this._menu, event);
+         }
+     }
+ 

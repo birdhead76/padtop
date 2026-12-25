@@ -1,0 +1,13 @@
+{
+  "uuid": "pad-brightness@local",
+  "name": "Pad automatic brightness",
+  "description": "Brightness follows the light sensor on a perceptual curve instead of GNOME's linear one.",
+  "shell-version": [
+    "50"
+  ],
+  "session-modes": [
+    "user",
+    "unlock-dialog"
+  ],
+  "version": 1
+}

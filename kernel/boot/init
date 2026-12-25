@@ -1,0 +1,92 @@
+#!/bin/busybox sh
+# TB371FC: microSD의 LABEL=tbroot 루트로 부팅하는 최소 init.
+# 부팅 메뉴가 없다. 내부 저장소(UFS)는 userdata만 쓰고 나머지 파티션은 모두 쓰기 금지로 만든다.
+# 화면 초기화 순서는 cyjin-yl/tb371fc-mainline boot/init을 따랐다.
+/bin/busybox --install -s /bin
+export PATH=/bin
+mkdir -p /proc /sys /dev /run /tmp /newroot
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run
+mount -t configfs configfs /sys/kernel/config 2>/dev/null
+say() { echo "TB371FC-INIT $*" > /dev/kmsg; }
+say "userspace up $(cat /proc/uptime)"
+
+modprobe phy-qcom-snps-femto-v2
+modprobe phy-qcom-qmp-combo	# USB 3 이미지에서 USB 컨트롤러가 기다리는 모듈
+modprobe qcom-pon
+
+# USB 케이블로 로그인 셸(GS0), 커널 로그(GS1), 네트워크(NCM)
+usb_up() {
+	g=/sys/kernel/config/usb_gadget/tb
+	udc=$(ls /sys/class/udc 2>/dev/null | head -n1)
+	[ -n "$udc" ] || return 1
+	mkdir -p $g/strings/0x409 $g/configs/c.1/strings/0x409 $g/functions/acm.GS0 $g/functions/acm.GS1 $g/functions/ncm.usb0
+	# 고정하지 않으면 부팅마다 MAC이 바뀌어 PC 쪽 인터페이스 이름이 달라진다
+	echo 02:37:1f:c0:00:01 > $g/functions/ncm.usb0/dev_addr
+	echo 02:37:1f:c0:00:02 > $g/functions/ncm.usb0/host_addr
+	echo 0x1d6b > $g/idVendor
+	echo 0x0104 > $g/idProduct
+	echo TB371FC-LINUX > $g/strings/0x409/serialnumber
+	echo TB371FC > $g/strings/0x409/manufacturer
+	echo "TB371FC Linux" > $g/strings/0x409/product
+	echo linux > $g/configs/c.1/strings/0x409/configuration
+	echo 1 > $g/functions/acm.GS1/console 2>/dev/null
+	for f in acm.GS0 acm.GS1 ncm.usb0; do ln -s $g/functions/$f $g/configs/c.1/ 2>/dev/null; done
+	echo "$udc" > $g/UDC
+}
+i=0
+while [ $i -lt 15 ]; do usb_up && break; i=$((i+1)); sleep 1; done
+say "usb tries=$i udc=$(ls /sys/class/udc 2>&1)"
+
+# 첫 modeset 뒤에는 화면이 검게 남으므로 fbdev를 한 번 껐다 켠다
+for m in qcom-refgen-regulator tb371fc-ktz8866 panel-novatek-nt36523 msm; do modprobe $m || say "modprobe $m failed"; done
+sleep 4
+echo 4 > /sys/class/graphics/fb0/blank; a=$?
+sleep 2
+echo 0 > /sys/class/graphics/fb0/blank; b=$?
+say "display prime off=$a on=$b"
+
+# UFS 쓰기 금지: sda 전체를 막으면 그 안의 userdata도 막히므로 sda는 파티션별로 막는다
+protect_ufs() {
+	n=0; rw=""
+	for d in /sys/class/block/sd*; do
+		[ -e "$d" ] || return 1
+		b=${d##*/}; name=$(sed -n 's/^PARTNAME=//p' $d/uevent)
+		if [ -e $d/partition ]; then
+			if [ "$name" = userdata ]; then rw="$rw $b"; continue; fi
+		elif [ -e $d/${b}1 ] && grep -qsx PARTNAME=userdata $d/$b*/uevent; then
+			continue
+		fi
+		blockdev --setro /dev/$b && n=$((n+1)) || say "setro $b failed"
+	done
+	say "ufs read-only=$n writable=$rw"
+}
+i=0
+while [ $i -lt 10 ] && ! grep -qsx PARTNAME=userdata /sys/class/block/sd*/uevent; do i=$((i+1)); sleep 1; done
+protect_ufs || say "no ufs"
+
+i=0
+while [ $i -lt 30 ]; do
+	dev=$(findfs LABEL=tbroot 2>/dev/null)
+	case "$dev" in
+	/dev/mmcblk*)
+		if mount -t ext4 -o noatime "$dev" /newroot; then
+			if [ -e /newroot/sbin/init ] || [ -L /newroot/sbin/init ]; then
+				say "switching to $dev"
+				mkdir -p /newroot/run
+				mount --move /run /newroot/run
+				exec switch_root /newroot /sbin/init
+			fi
+			say "no /sbin/init on $dev"; umount /newroot
+		fi ;;
+	esac
+	i=$((i+1)); sleep 1
+done
+
+say "root LABEL=tbroot not found: $(ls /dev/mmcblk* 2>&1 | tr '\n' ' ')"
+while true; do
+	[ -c /dev/ttyGS0 ] && setsid sh -c 'exec sh -i </dev/ttyGS0 >/dev/ttyGS0 2>&1'
+	sleep 2
+done

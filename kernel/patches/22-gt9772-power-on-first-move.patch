@@ -1,0 +1,135 @@
+diff --git a/drivers/media/i2c/gt9772.c b/drivers/media/i2c/gt9772.c
+index 259a69227..6c3f5cceb 100644
+--- a/drivers/media/i2c/gt9772.c
++++ b/drivers/media/i2c/gt9772.c
+@@ -21,14 +21,8 @@
+ #define GT9772_MAX_FOCUS_POS		1023
+ #define GT9772_DEFAULT_FOCUS_POS	350	/* 0x015e from gt9772_ofilm_s5k4h7 */
+ #define GT9772_FOCUS_STEPS		1
+-#define GT9772_MOVE_STEPS		16
+-#define GT9772_MOVE_DELAY_US		1000
+ #define GT9772_POWER_UP_DELAY_US	1000
+ 
+-#define GT9772_REG_CONTROL		CCI_REG8(0x02)
+-#define GT9772_CONTROL_ACTIVE		0x00
+-#define GT9772_CONTROL_PD		0x01
+-
+ #define GT9772_REG_VCM_DAC		CCI_REG16(0x03)
+ #define GT9772_REG_AAC_MODE		CCI_REG8(0x06)
+ #define GT9772_REG_AAC_PRESC		CCI_REG8(0x07)
+@@ -102,15 +96,13 @@ static int gt9772_power_up(struct gt9772_device *dev)
+ 	return ret;
+ }
+ 
++/*
++ * The chip answers on I2C only while the 1.8 V I/O supply of the image sensor
++ * is on, and that is usually gone by the time the lens goes idle. Only cut the
++ * lens supply here.
++ */
+ static int gt9772_power_down(struct gt9772_device *dev)
+ {
+-	int pos;
+-
+-	for (pos = dev->focus ? dev->focus->val : 0; pos >= 0; pos -= GT9772_MOVE_STEPS) {
+-		gt9772_set_dac(dev, (u16)pos);
+-		usleep_range(GT9772_MOVE_DELAY_US, GT9772_MOVE_DELAY_US + 200);
+-	}
+-	cci_write(dev->regmap, GT9772_REG_CONTROL, GT9772_CONTROL_PD, NULL);
+ 	return regulator_disable(dev->vdd);
+ }
+ 
+@@ -122,11 +114,18 @@ static int gt9772_set_ctrl(struct v4l2_ctrl *ctrl)
+ 	if (ctrl->id != V4L2_CID_FOCUS_ABSOLUTE)
+ 		return -EINVAL;
+ 
+-	if (!pm_runtime_get_if_in_use(dev->sd.dev))
+-		return 0;
++	/*
++	 * Power up on the first move rather than on open(): user space keeps
++	 * the subdev open while the sensor, and with it the I2C side of this
++	 * chip, is off.
++	 */
++	ret = pm_runtime_resume_and_get(dev->sd.dev);
++	if (ret)
++		return ret;
+ 
+ 	ret = gt9772_set_dac(dev, (u16)ctrl->val);
+-	pm_runtime_put(dev->sd.dev);
++	pm_runtime_mark_last_busy(dev->sd.dev);
++	pm_runtime_put_autosuspend(dev->sd.dev);
+ 	return ret;
+ }
+ 
+@@ -134,22 +133,6 @@ static const struct v4l2_ctrl_ops gt9772_ctrl_ops = {
+ 	.s_ctrl = gt9772_set_ctrl,
+ };
+ 
+-static int gt9772_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
+-{
+-	return pm_runtime_resume_and_get(sd->dev);
+-}
+-
+-static int gt9772_close(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
+-{
+-	pm_runtime_put(sd->dev);
+-	return 0;
+-}
+-
+-static const struct v4l2_subdev_internal_ops gt9772_int_ops = {
+-	.open = gt9772_open,
+-	.close = gt9772_close,
+-};
+-
+ static const struct v4l2_subdev_core_ops gt9772_core_ops = {
+ 	.log_status = v4l2_ctrl_subdev_log_status,
+ 	.subscribe_event = v4l2_ctrl_subdev_subscribe_event,
+@@ -172,12 +155,8 @@ static int gt9772_runtime_resume(struct device *dev)
+ {
+ 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+ 	struct gt9772_device *gt = sd_to_gt9772(sd);
+-	int ret;
+ 
+-	ret = gt9772_power_up(gt);
+-	if (ret)
+-		return ret;
+-	return v4l2_ctrl_handler_setup(&gt->ctrls);
++	return gt9772_power_up(gt);
+ }
+ 
+ static int gt9772_probe(struct i2c_client *client)
+@@ -201,7 +180,6 @@ static int gt9772_probe(struct i2c_client *client)
+ 
+ 	v4l2_i2c_subdev_init(&gt->sd, client, &gt9772_ops);
+ 	gt->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE | V4L2_SUBDEV_FL_HAS_EVENTS;
+-	gt->sd.internal_ops = &gt9772_int_ops;
+ 
+ 	v4l2_ctrl_handler_init(&gt->ctrls, 1);
+ 	gt->focus = v4l2_ctrl_new_std(&gt->ctrls, &gt9772_ctrl_ops,
+@@ -213,6 +191,8 @@ static int gt9772_probe(struct i2c_client *client)
+ 		ret = gt->ctrls.error;
+ 		goto err_ctrl;
+ 	}
++	/* A repeated position must reach the chip, it may have lost power. */
++	gt->focus->flags |= V4L2_CTRL_FLAG_EXECUTE_ON_WRITE;
+ 	gt->sd.ctrl_handler = &gt->ctrls;
+ 
+ 	ret = media_entity_pads_init(&gt->sd.entity, 0, NULL);
+@@ -221,6 +201,8 @@ static int gt9772_probe(struct i2c_client *client)
+ 	gt->sd.entity.function = MEDIA_ENT_F_LENS;
+ 
+ 	pm_runtime_set_suspended(&client->dev);
++	pm_runtime_set_autosuspend_delay(&client->dev, 1000);
++	pm_runtime_use_autosuspend(&client->dev);
+ 	pm_runtime_enable(&client->dev);
+ 
+ 	ret = v4l2_async_register_subdev(&gt->sd);
+@@ -246,6 +228,9 @@ static void gt9772_remove(struct i2c_client *client)
+ 	v4l2_ctrl_handler_free(&gt->ctrls);
+ 	media_entity_cleanup(&gt->sd.entity);
+ 	pm_runtime_disable(&client->dev);
++	if (!pm_runtime_status_suspended(&client->dev))
++		gt9772_power_down(gt);
++	pm_runtime_set_suspended(&client->dev);
+ }
+ 
+ static DEFINE_RUNTIME_DEV_PM_OPS(gt9772_pm_ops, gt9772_runtime_suspend,

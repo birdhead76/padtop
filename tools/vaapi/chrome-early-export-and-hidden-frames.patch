@@ -1,0 +1,95 @@
+diff --git a/vaapi-msm/src/msm_drv_video.c b/vaapi-msm/src/msm_drv_video.c
+index 45e0876..298b19f 100644
+--- a/vaapi-msm/src/msm_drv_video.c
++++ b/vaapi-msm/src/msm_drv_video.c
+@@ -89,6 +89,7 @@ struct msm_surface {
+ 	unsigned int slot;
+ 	VASurfaceID id;
+ 	int hidden;			/* VP9 frame not shown (yet): pending */
++	int decoded;			/* had a picture before */
+ };
+ 
+ struct msm_buffer {
+@@ -168,6 +169,13 @@ struct msm_driver {
+ 	char dec_path[280];		/* V4L2 decoder node */
+ 	int has_h264, has_hevc, has_vp9;
+ 	int dmabuf_surfaces;		/* udmabuf or msm GEM */
++	/*
++	 * The client exported a surface before anything was decoded into it
++	 * (Chromium): it keeps that one dma-buf for the life of the surface and
++	 * does not sync. Every picture has to be in the surface's own buffer
++	 * when vaEndPicture() returns.
++	 */
++	int early_export;
+ 	unsigned int max_width, max_height;
+ 	struct obj_table obj[OBJ_TYPES];
+ };
+@@ -644,7 +652,8 @@ static void deliver(struct msm_context *c, struct msm_surface *s,
+ 	 * whose picture is still pending, so the two surfaces trade their
+ 	 * buffers: no copy, and nothing delivered gets overwritten.
+ 	 */
+-	if (in->pending && in->ctx == c && !in->hidden && in->size == s->size &&
++	if (!c->drv->early_export &&
++	    in->pending && in->ctx == c && !in->hidden && in->size == s->size &&
+ 	    in->pitch == s->pitch && in->scanlines == s->scanlines &&
+ 	    s->slot_ctx == c && s->slot < V4L2DEC_SLOTS) {
+ 		unsigned int sslot = s->slot;
+@@ -1476,11 +1485,20 @@ static VAStatus msm_EndPicture(VADriverContextP ctx, VAContextID context)
+ 			s->hidden = 1;
+ 			s->error = 0;
+ 			s->ctx = c;
+-			RETURN(VA_STATUS_SUCCESS);
++			s->decoded = 1;
++			/*
++			 * Output it right away: the client may show it much
++			 * later, when its reference slot is long overwritten,
++			 * and Chromium does not say when it does.
++			 */
++			if (refresh && show_hidden(d, s))
++				RETURN(VA_STATUS_ERROR_OPERATION_FAILED);
++			RETURN(d->early_export && !s->hidden ?
++			       sync_surface(d, s) : VA_STATUS_SUCCESS);
+ 		}
+ 		if (vp9_queue(d, c, s, c->bs, c->bs_len))
+ 			RETURN(VA_STATUS_ERROR_OPERATION_FAILED);
+-		RETURN(VA_STATUS_SUCCESS);
++		RETURN(d->early_export ? sync_surface(d, s) : VA_STATUS_SUCCESS);
+ 	}
+ 
+ 	/* parameter sets the decoder does not have yet */
+@@ -1513,7 +1531,7 @@ static VAStatus msm_EndPicture(VADriverContextP ctx, VAContextID context)
+ 
+ 	if (queue_picture(d, c, s, len))
+ 		RETURN(VA_STATUS_ERROR_OPERATION_FAILED);
+-	RETURN(VA_STATUS_SUCCESS);
++	RETURN(d->early_export ? sync_surface(d, s) : VA_STATUS_SUCCESS);
+ }
+ 
+ /*
+@@ -1617,6 +1635,7 @@ static unsigned int queue_picture(struct msm_driver *d, struct msm_context *c,
+ 	c->fifo[slot].surface = s->id;
+ 	c->fifo_count++;
+ 	s->pending = 1;
++	s->decoded = 1;
+ 	s->error = 0;
+ 	s->ctx = c;
+ 	return 0;
+@@ -1802,6 +1821,10 @@ static VAStatus msm_ExportSurfaceHandle(VADriverContextP ctx,
+ 	 */
+ 	if (s->pending)
+ 		sync_surface(d, s);
++	if (!s->decoded && !d->early_export) {
++		DBG("surface %#x exported before use: synchronous decoding\n", s->id);
++		d->early_export = 1;
++	}
+ 	fd = fcntl(s->dmabuf, F_DUPFD_CLOEXEC, 0);
+ 	if (fd < 0)
+ 		RETURN(VA_STATUS_ERROR_ALLOCATION_FAILED);
+@@ -1987,6 +2010,7 @@ VAStatus VA_INIT_NAME(VA_MAJOR_VERSION, VA_MINOR_VERSION)(VADriverContextP ctx)
+ 	pthread_mutex_init(&d->lock, NULL);
+ 	ctx->pDriverData = d;
+ 	debug = !!getenv("MSM_DRV_VIDEO_DEBUG");
++	d->early_export = !!getenv("MSM_DRV_VIDEO_SYNC");
+ 	if (!getenv("MSM_DRV_VIDEO_COPY")) {
+ 		int memfd, fd = v4l2dec_alloc_dmabuf(4096, &memfd);
+ 

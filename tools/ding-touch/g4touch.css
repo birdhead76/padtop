@@ -1,0 +1,11 @@
+
+/* pad: GTK 4 keeps "hover" on the first thing a finger touched, which then looks
+   selected together with the real selection. No hover colour in lists. */
+.navigation-sidebar row:hover:not(:active):not(:selected),
+list > row:hover:not(:active):not(:selected),
+listview > row:hover:not(:active):not(:selected),
+columnview > listview > row:hover:not(:active):not(:selected),
+gridview > child:hover:not(:active):not(:selected) {
+	background-color: transparent;
+	background-image: none;
+}

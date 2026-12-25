@@ -1,0 +1,4 @@
+# 커널은 직접 빌드한 것을 쓴다. snap은 설치하지 않는다.
+Package: linux-image-* linux-headers-* linux-modules-* linux-generic* linux-virtual* snapd
+Pin: release *
+Pin-Priority: -1

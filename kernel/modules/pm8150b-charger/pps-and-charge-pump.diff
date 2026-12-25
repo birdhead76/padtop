@@ -1,0 +1,261 @@
+--- a/drivers/power/supply/qcom_pm8150b_charger.c
++++ b/drivers/power/supply/qcom_pm8150b_charger.c
+@@ -37,6 +37,8 @@
+ #include <linux/regmap.h>
+ #include <linux/workqueue.h>
+ 
++#include "pm8150b_charger.h"
++
+ /* Offsets from the CHGR peripheral base (0x1000 on PM8150B) */
+ #define CHGR_STATUS_1			0x006
+ #define  CHGR_STATUS_MASK		GENMASK(2, 0)
+@@ -80,6 +82,10 @@
+ /* MISC peripheral */
+ #define MISC_AICL_CMD			0x644
+ #define  RESTART_AICL			BIT(1)
++#define MISC_SMB_EN_CMD			0x648
++#define  EN_CP_CMD			BIT(0)
++#define MISC_SMB_CFG			0x690
++#define  SMB_EN_SEL			BIT(4)
+ #define MISC_WD_CFG			0x651
+ 
+ enum {
+@@ -105,6 +111,13 @@
+ /* Highest input current taken from a 9 V contract */
+ #define ICL_PD_MAX_UA			3000000
+ #define PD_FAST_UV			9000000
++/* A PPS contract is taken like the 9 V one within this range */
++#define PPS_FAST_MIN_UV			7000000
++#define PPS_FAST_MAX_UV			11000000
++/* Input current left to this charger while the charge pump runs */
++#define CP_MAIN_ICL_UA			500000
++/* "online" of a TCPM source supply */
++#define TCPM_ONLINE_PPS			2
+ /*
+  * Fuel gauge temperature window for more than the base current, in tenths of
+  * a degree Celsius, with GAUGE_TEMP_HYST to get back in.
+@@ -116,6 +129,7 @@
+ #define AICL_STUCK_TIME			(30 * HZ)
+ 
+ #define MONITOR_INTERVAL		(10 * HZ)
++#define MONITOR_INTERVAL_CP		HZ
+ /* Charging stays off for this long after the last observed fault. */
+ #define FAULT_HOLDOFF			(60 * HZ)
+ 
+@@ -169,7 +183,9 @@
+ 	unsigned int fw_fsw;		/* as left by the boot firmware */
+ 	unsigned int fw_icl;
+ 	unsigned int fw_load_cfg;
+-	bool pd_9v;
++	bool pd_9v;			/* 9 V or PPS in the fast range */
++	bool pps;
++	bool cp;			/* SMB_EN given to the charge pump */
+ 	bool fast;
+ 	bool usbin_ov;
+ 	bool temp_valid;
+@@ -323,12 +339,14 @@
+ }
+ 
+ /* USB PD state of the port: PD in use, and the contract if there is one. */
+-static bool pm8150b_get_pd(struct pm8150b_charger *chip, int *uv, int *ua)
++static bool pm8150b_get_pd(struct pm8150b_charger *chip, int *uv, int *ua,
++			   bool *pps)
+ {
+ 	union power_supply_propval val;
+ 
+ 	*uv = 0;
+ 	*ua = 0;
++	*pps = false;
+ 	if (!chip->pd) {
+ 		struct power_supply *psy;
+ 
+@@ -340,13 +358,26 @@
+ 		WRITE_ONCE(chip->pd, psy);
+ 	}
+ 
+-	if (power_supply_get_property(chip->pd, POWER_SUPPLY_PROP_USB_TYPE, &val) ||
+-	    val.intval != POWER_SUPPLY_USB_TYPE_PD)
++	if (power_supply_get_property(chip->pd, POWER_SUPPLY_PROP_USB_TYPE, &val))
+ 		return false;
++	/* The type names what the source can do, also on a fixed contract. */
++	switch (val.intval) {
++	case POWER_SUPPLY_USB_TYPE_PD:
++	case POWER_SUPPLY_USB_TYPE_PD_PPS:
++	case POWER_SUPPLY_USB_TYPE_PD_SPR_AVS:
++	case POWER_SUPPLY_USB_TYPE_PD_PPS_SPR_AVS:
++		break;
++	default:
++		return false;
++	}
+ 	if (power_supply_get_property(chip->pd, POWER_SUPPLY_PROP_ONLINE, &val) ||
+ 	    !val.intval)
+ 		return true;
+-	if (power_supply_get_property(chip->pd, POWER_SUPPLY_PROP_CURRENT_MAX, &val))
++	*pps = val.intval == TCPM_ONLINE_PPS;
++	/* With PPS the maximum is what could be asked for, not the contract. */
++	if (power_supply_get_property(chip->pd,
++				      *pps ? POWER_SUPPLY_PROP_CURRENT_NOW :
++					     POWER_SUPPLY_PROP_CURRENT_MAX, &val))
+ 		return true;
+ 	*ua = val.intval;
+ 	if (power_supply_get_property(chip->pd, POWER_SUPPLY_PROP_VOLTAGE_NOW, &val))
+@@ -369,6 +400,35 @@
+ }
+ 
+ /*
++ * Vendor smblib_select_sec_charger_locked(): SMB_EN goes to the charge pump
++ * instead of a parallel charger, under hardware control.
++ */
++static int pm8150b_smb_en(struct pm8150b_charger *chip, bool on)
++{
++	int ret;
++
++	if (!on) {
++		ret = pm8150b_set_bits(chip, MISC_SMB_EN_CMD, EN_CP_CMD, 0);
++		return pm8150b_set_bits(chip, MISC_SMB_CFG, SMB_EN_SEL, 0) ?: ret;
++	}
++	ret = pm8150b_set_bits(chip, MISC_SMB_CFG, SMB_EN_SEL, SMB_EN_SEL);
++	return ret ?: pm8150b_set_bits(chip, MISC_SMB_EN_CMD, EN_CP_CMD,
++				       EN_CP_CMD);
++}
++
++static void pm8150b_cp_off(struct pm8150b_charger *chip, const char *why)
++{
++	lockdep_assert_held(&chip->lock);
++	if (!chip->cp)
++		return;
++	/* Kept until the writes went through, so that a failed one repeats. */
++	if (pm8150b_smb_en(chip, false))
++		return;
++	chip->cp = false;
++	dev_info(chip->dev, "charge pump deselected: %s\n", why);
++}
++
++/*
+  * Input side of a USB PD contract, vendor smb5-lib.c:
+  *   smblib_set_usb_pd_allowed_voltage()  without an override the PMIC keeps
+  *       the 5 V window it saw at plug-in and takes 9 V for an overvoltage. It
+@@ -383,7 +443,7 @@
+ static void pm8150b_update_pd(struct pm8150b_charger *chip, bool may_charge)
+ {
+ 	unsigned int raw, icl;
+-	bool pd, pd_9v, fast, ov;
++	bool pd, pps, pd_9v, fast, ov;
+ 	int uv, ua;
+ 	int ret = 0;
+ 
+@@ -391,9 +451,19 @@
+ 	if (!chip->has_pd)
+ 		return;
+ 
+-	pd = pm8150b_get_pd(chip, &uv, &ua);
+-	pd_9v = pd && uv == PD_FAST_UV && ua >= ICL_STEP_UA;
++	pd = pm8150b_get_pd(chip, &uv, &ua, &pps);
++	pd_9v = pd && ua >= ICL_STEP_UA &&
++		(pps ? uv >= PPS_FAST_MIN_UV && uv <= PPS_FAST_MAX_UV :
++		       uv == PD_FAST_UV);
+ 	fast = pd_9v && may_charge && pm8150b_fast_temp(chip);
++	chip->pps = pps;
++
++	/* Before anything else changes, and before the input limit goes up */
++	if (!fast || !pps)
++		pm8150b_cp_off(chip, !pps ? "no PPS contract" :
++			       !pd_9v ? "contract out of range" :
++			       !may_charge ? "charging stopped" :
++					     "battery temperature");
+ 
+ 	/* Down before the input changes, up only after it did. */
+ 	if (!fast && pm8150b_set_fcc(chip, chip->fcc_base)) {
+@@ -416,7 +486,7 @@
+ 	}
+ 
+ 	if (pd_9v) {
+-		icl = min(ua, ICL_PD_MAX_UA) / ICL_STEP_UA;
++		icl = min(ua, chip->cp ? CP_MAIN_ICL_UA : ICL_PD_MAX_UA) / ICL_STEP_UA;
+ 		ret |= pm8150b_set_bits(chip, USBIN_CURRENT_LIMIT_CFG, 0xff, icl);
+ 		ret |= pm8150b_set_bits(chip, USBIN_ICL_OPTIONS, USBIN_MODE_CHG,
+ 					USBIN_MODE_CHG);
+@@ -459,7 +529,7 @@
+ 		chip->usbin_ov = ov;
+ 	}
+ 
+-	if (!pd_9v || !chip->enabled ||
++	if (!pd_9v || !chip->enabled || chip->cp ||
+ 	    pm8150b_read(chip, DCDC_AICL_ICL_STATUS, &raw) ||
+ 	    raw * ICL_STEP_UA > AICL_STUCK_UA) {
+ 		chip->aicl_ok = jiffies;
+@@ -531,7 +601,8 @@
+ 		schedule_delayed_work(&chip->monitor, msecs_to_jiffies(500));
+ 		return;
+ 	}
+-	schedule_delayed_work(&chip->monitor, MONITOR_INTERVAL);
++	schedule_delayed_work(&chip->monitor, READ_ONCE(chip->cp) ?
++			      MONITOR_INTERVAL_CP : MONITOR_INTERVAL);
+ }
+ 
+ /*
+@@ -743,6 +814,56 @@
+ 			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
+ };
+ 
++int pm8150b_charger_select_cp(struct power_supply *psy, bool on)
++{
++	struct pm8150b_charger *chip;
++	int ret = 0;
++
++	if (IS_ERR_OR_NULL(psy) || psy->desc != &pm8150b_psy_desc)
++		return -EINVAL;
++	chip = power_supply_get_drvdata(psy);
++
++	mutex_lock(&chip->lock);
++	if (!on) {
++		pm8150b_cp_off(chip, "released");
++		if (chip->cp)
++			ret = -EIO;
++		else if (!chip->suspended)
++			pm8150b_update_pd(chip, chip->enabled);
++		goto unlock;
++	}
++
++	if (chip->suspended) {
++		ret = -EBUSY;
++		goto unlock;
++	}
++	/* Fresh faults, temperature and contract */
++	pm8150b_update(chip);
++	if (!chip->pps || !chip->fast) {
++		ret = -EBUSY;
++		goto unlock;
++	}
++	/* Marked first: this lowers the own input limit before SMB_EN rises */
++	chip->cp = true;
++	pm8150b_update_pd(chip, chip->enabled);
++	if (!chip->cp) {
++		ret = -EBUSY;
++		goto unlock;
++	}
++	ret = pm8150b_smb_en(chip, true);
++	if (ret) {
++		pm8150b_cp_off(chip, "write error");
++		pm8150b_update_pd(chip, chip->enabled);
++	} else {
++		dev_info(chip->dev, "charge pump selected\n");
++		mod_delayed_work(system_wq, &chip->monitor, MONITOR_INTERVAL_CP);
++	}
++unlock:
++	mutex_unlock(&chip->lock);
++	return ret;
++}
++EXPORT_SYMBOL_GPL(pm8150b_charger_select_cp);
++
+ /* Lower a limit register to at most @want; a lower programmed value stays. */
+ static int pm8150b_lower_limit(struct pm8150b_charger *chip, unsigned int reg,
+ 			       unsigned int want, const char *name)
+@@ -893,6 +1014,7 @@
+ 	cancel_delayed_work_sync(&chip->monitor);
+ 	mutex_lock(&chip->lock);
+ 	WRITE_ONCE(chip->suspended, true);
++	pm8150b_cp_off(chip, "stopping");
+ 	pm8150b_command_charging(chip, false);
+ 	if (chip->has_pd) {
+ 		pm8150b_set_fcc(chip, chip->fcc_base);

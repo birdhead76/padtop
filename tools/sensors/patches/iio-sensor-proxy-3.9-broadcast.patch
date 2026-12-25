@@ -1,0 +1,56 @@
+diff --git a/src/iio-sensor-proxy.c b/src/iio-sensor-proxy.c
+index 9c7e8cd..b872b7e 100644
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -240,8 +240,7 @@ send_dbus_event_for_client (SensorData     *data,
+ 	GVariantBuilder props_builder;
+ 	GVariant *props_changed = NULL;
+ 
+-	g_return_if_fail (destination_bus_name != NULL);
+-
++	/* A NULL destination broadcasts the signal */
+ 	g_variant_builder_init (&props_builder, G_VARIANT_TYPE ("a{sv}"));
+ 
+ 	if (mask & PROP_HAS_ACCELEROMETER) {
+@@ -423,7 +422,7 @@ client_release (SensorData            *data,
+ 
+ 	g_hash_table_remove (ht, sender);
+ 
+-	if (driver_type_exists (data, driver_type) &&
++	if (DEVICE_FOR_TYPE(driver_type) &&
+ 	    g_hash_table_size (ht) == 0) {
+ 		SensorDevice *sensor_device = DEVICE_FOR_TYPE(driver_type);
+ 		driver_set_polling (sensor_device, FALSE);
+@@ -522,7 +521,9 @@ handle_generic_method_call (SensorData            *data,
+ 							   NULL);
+ 		g_hash_table_insert (ht, g_strdup (sender), GUINT_TO_POINTER (watch_id));
+ 
+-		if (driver_type_exists (data, driver_type)) {
++		/* While the sensors are still being opened there is a driver but no
++		 * device yet: name_acquired_handler() starts it later. */
++		if (DEVICE_FOR_TYPE(driver_type)) {
+ 			SensorDevice *sensor_device = DEVICE_FOR_TYPE(driver_type);
+ 
+ 			/* No other clients for this sensor? Start it */
+@@ -784,8 +785,21 @@ name_acquired_handler (GDBusConnection *connection,
+ 	if (!any_sensors_left (data))
+ 		goto bail;
+ 
++	/* Discovering and opening SSC sensors spins the main loop, so clients may
++	 * already have claimed a sensor that had no device. They would never get
++	 * a reading, and nor would later clients, as only the first one starts
++	 * the sensor. */
++	for (i = 0; i < NUM_SENSOR_TYPES; i++) {
++		if (DEVICE_FOR_TYPE(i) && g_hash_table_size (data->clients[i]) > 0)
++			driver_set_polling (DEVICE_FOR_TYPE(i), TRUE);
++	}
++
+ 	send_dbus_event (data, PROP_ALL);
+ 	send_dbus_event (data, PROP_ALL_COMPASS);
++	/* Opening SSC sensors spins the main loop, so a client may already have
++	 * been told that there are no sensors. Clients that haven't claimed a
++	 * sensor get no events, so tell everyone once. */
++	send_dbus_event_for_client (data, NULL, PROP_ALL);
+ 	return;
+ 
+ bail:

@@ -1,0 +1,497 @@
+diff --git a/hexagonrpcd/apps_std.c b/hexagonrpcd/apps_std.c
+index ff4d5a7..c7c52d2 100644
+--- a/hexagonrpcd/apps_std.c
++++ b/hexagonrpcd/apps_std.c
+@@ -60,7 +60,93 @@ static uint32_t apps_std_fflush(void *data,
+ 	printf("ignore fflush(%u)\n", *fd);
+ #endif
+ 
+-	memset(outbufs[0].p, 0, outbufs[0].s);
++	return 0;
++}
++
++static uint32_t apps_std_fwrite(void *data,
++				const struct fastrpc_io_buffer *inbufs,
++				struct fastrpc_io_buffer *outbufs)
++{
++	struct apps_std_ctx *ctx = data;
++	const uint32_t *fd = inbufs[0].p;
++	struct {
++		uint32_t written;
++		uint32_t is_eof;
++	} *first_out = outbufs[0].p;
++	ssize_t ret;
++
++	ret = hexagonfs_write(ctx->fds, *fd, inbufs[1].s, inbufs[1].p);
++	if (ret < 0) {
++		fprintf(stderr, "Could not write file: %s\n", strerror(-ret));
++		return AEE_EFAILED;
++	}
++
++#ifdef HEXAGONRPC_VERBOSE
++	printf("write(%u, %u) -> %ld\n", *fd, inbufs[1].s, (long) ret);
++#endif
++
++	first_out->written = ret;
++	first_out->is_eof = 0;
++
++	return 0;
++}
++
++static uint32_t apps_std_fsync(void *data,
++			       const struct fastrpc_io_buffer *inbufs,
++			       struct fastrpc_io_buffer *outbufs)
++{
++	struct apps_std_ctx *ctx = data;
++	const uint32_t *fd = inbufs[0].p;
++
++	return hexagonfs_fsync(ctx->fds, *fd) ? AEE_EFAILED : 0;
++}
++
++static bool is_string(const struct fastrpc_io_buffer *buf)
++{
++	return buf->s > 0 && ((const char *) buf->p)[buf->s - 1] == 0;
++}
++
++static uint32_t apps_std_fremove(void *data,
++				 const struct fastrpc_io_buffer *inbufs,
++				 struct fastrpc_io_buffer *outbufs)
++{
++	int ret;
++
++	if (!is_string(&inbufs[1]))
++		return AEE_EBADPARM;
++
++	ret = hexagonfs_registry_remove(inbufs[1].p);
++	if (ret) {
++		fprintf(stderr, "Could not remove %s: %s\n",
++				(const char *) inbufs[1].p, strerror(-ret));
++		return AEE_EFAILED;
++	}
++
++	return 0;
++}
++
++static uint32_t apps_std_frename(void *data,
++				 const struct fastrpc_io_buffer *inbufs,
++				 struct fastrpc_io_buffer *outbufs)
++{
++	int ret;
++
++	if (!is_string(&inbufs[1]) || !is_string(&inbufs[2]))
++		return AEE_EBADPARM;
++
++	ret = hexagonfs_registry_rename(inbufs[1].p, inbufs[2].p);
++
++#ifdef HEXAGONRPC_VERBOSE
++	printf("rename(%s, %s) -> %d\n", (const char *) inbufs[1].p,
++					 (const char *) inbufs[2].p, ret);
++#endif
++
++	if (ret) {
++		fprintf(stderr, "Could not rename %s to %s: %s\n",
++				(const char *) inbufs[1].p,
++				(const char *) inbufs[2].p, strerror(-ret));
++		return AEE_EFAILED;
++	}
+ 
+ 	return 0;
+ }
+@@ -167,9 +253,22 @@ static uint32_t apps_std_fopen_with_env(void *data,
+ 
+ 	rw_mode = ((const char *) inbufs[4].p)[0];
+ 	if (rw_mode == 'w' || rw_mode == 'a') {
+-		fprintf(stderr, "Tried to open %s for writing\n",
+-				(const char *) inbufs[3].p);
+-		return AEE_EUNSUPPORTED;
++		fd = hexagonfs_registry_create(ctx->fds, inbufs[3].p,
++					       rw_mode == 'a');
++		if (fd < 0) {
++			fprintf(stderr, "Could not open %s for writing: %s\n",
++					(const char *) inbufs[3].p,
++					strerror(-fd));
++			return AEE_EFAILED;
++		}
++
++#ifdef HEXAGONRPC_VERBOSE
++		printf("create(%s) -> %d\n", (const char *) inbufs[3].p, fd);
++#endif
++
++		*out = fd;
++
++		return 0;
+ 	}
+ 
+ 	if (!strcmp(inbufs[1].p, "ADSP_LIBRARY_PATH")) {
+@@ -420,7 +519,10 @@ static const struct fastrpc_function_impl apps_std_procs[] = {
+ 		.def = &apps_std_fread_def,
+ 		.impl = apps_std_fread,
+ 	},
+-	{ .def = NULL, .impl = NULL, },
++	{
++		.def = &apps_std_fwrite_def,
++		.impl = apps_std_fwrite,
++	},
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+@@ -444,8 +546,14 @@ static const struct fastrpc_function_impl apps_std_procs[] = {
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+ 	{ .def = NULL, .impl = NULL, },
+-	{ .def = NULL, .impl = NULL, },
+-	{ .def = NULL, .impl = NULL, },
++	{
++		.def = &apps_std_fsync_def,
++		.impl = apps_std_fsync,
++	},
++	{
++		.def = &apps_std_fremove_def,
++		.impl = apps_std_fremove,
++	},
+ 	{ .def = NULL, .impl = NULL, },
+ 	{
+ 		.def = &apps_std_opendir_def,
+@@ -465,10 +573,15 @@ static const struct fastrpc_function_impl apps_std_procs[] = {
+ 		.def = &apps_std_stat_def,
+ 		.impl = apps_std_stat,
+ 	},
++	{ .def = NULL, .impl = NULL, },
++	{
++		.def = &apps_std_frename_def,
++		.impl = apps_std_frename,
++	},
+ };
+ 
+ const struct fastrpc_interface apps_std_interface = {
+ 	.name = "apps_std",
+-	.n_procs = 32,
++	.n_procs = 34,
+ 	.procs = apps_std_procs,
+ };
+diff --git a/hexagonrpcd/hexagonfs.c b/hexagonrpcd/hexagonfs.c
+index bd9f353..47a1afb 100644
+--- a/hexagonrpcd/hexagonfs.c
++++ b/hexagonrpcd/hexagonfs.c
+@@ -19,13 +19,18 @@
+  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+  */
+ 
++#ifndef _GNU_SOURCE
++#define _GNU_SOURCE
++#endif
+ #include <errno.h>
++#include <fcntl.h>
+ #include <stdbool.h>
+ #include <stddef.h>
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sys/types.h>
++#include <unistd.h>
+ 
+ #include "hexagonfs.h"
+ 
+@@ -277,3 +282,139 @@ int hexagonfs_fstat(struct hexagonfs_fd **fds, int fileno, struct stat *stats)
+ 
+ 	return fd->ops->stat(fd, stats);
+ }
++
++/*
++ * The SLPI saves sensor registry items by writing registry/../temp.json and
++ * renaming it to registry/<item>. Allow exactly that: plain files in the
++ * registry root and in its "registry" directory, nothing else.
++ */
++const char *hexagonfs_registry_path;
++
++static int registry_relative(const char *name, const char **rel)
++{
++	static const char *const prefixes[] = {
++		"/mnt/vendor/persist/sensors/registry/",
++		"/persist/sensors/registry/",
++	};
++	const char *p = NULL, *base;
++	size_t i;
++
++	for (i = 0; i < sizeof(prefixes) / sizeof(*prefixes); i++) {
++		if (!strncmp(name, prefixes[i], strlen(prefixes[i])))
++			p = name + strlen(prefixes[i]);
++	}
++
++	if (p == NULL || hexagonfs_registry_path == NULL)
++		return -EACCES;
++
++	if (!strncmp(p, "registry/../", 12))
++		p += 12;
++
++	base = strncmp(p, "registry/", 9) ? p : p + 9;
++	if (*base == '\0' || *base == '.' || strchr(base, '/') != NULL)
++		return -EACCES;
++
++	*rel = p;
++
++	return open(hexagonfs_registry_path, O_PATH | O_DIRECTORY | O_CLOEXEC);
++}
++
++int hexagonfs_registry_create(struct hexagonfs_fd **fds, const char *name, bool append)
++{
++	struct hexagonfs_fd *fd;
++	const char *rel;
++	int dir, phys, ret;
++
++	dir = registry_relative(name, &rel);
++	if (dir < 0)
++		return dir == -1 ? -errno : dir;
++
++	phys = openat(dir, rel, O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC
++				| (append ? O_APPEND : O_TRUNC), 0644);
++	ret = -errno;
++	close(dir);
++	if (phys < 0)
++		return ret;
++
++	ret = hexagonfs_mapped_from_fd(phys, &fd);
++	if (ret) {
++		close(phys);
++		return ret;
++	}
++
++	ret = allocate_file_number(fds, fd);
++	if (ret < 0)
++		destroy_file_descriptor(fd);
++
++	return ret;
++}
++
++int hexagonfs_registry_remove(const char *name)
++{
++	const char *rel;
++	int dir, ret;
++
++	dir = registry_relative(name, &rel);
++	if (dir < 0)
++		return dir == -1 ? -errno : dir;
++
++	ret = unlinkat(dir, rel, 0) ? -errno : 0;
++	close(dir);
++
++	return ret;
++}
++
++int hexagonfs_registry_rename(const char *from, const char *to)
++{
++	const char *rel_from, *rel_to;
++	int dir_from, dir_to, ret;
++
++	dir_from = registry_relative(from, &rel_from);
++	if (dir_from < 0)
++		return dir_from == -1 ? -errno : dir_from;
++
++	dir_to = registry_relative(to, &rel_to);
++	if (dir_to < 0) {
++		ret = dir_to == -1 ? -errno : dir_to;
++		close(dir_from);
++		return ret;
++	}
++
++	ret = renameat(dir_from, rel_from, dir_to, rel_to) ? -errno : 0;
++	close(dir_from);
++	close(dir_to);
++
++	return ret;
++}
++
++static int get_phys_fd(struct hexagonfs_fd **fds, int fileno)
++{
++	if (fileno < 0 || fileno >= HEXAGONFS_MAX_FD || fds[fileno] == NULL
++	 || fds[fileno]->ops != &hexagonfs_mapped_ops)
++		return -EBADF;
++
++	return hexagonfs_mapped_get_fd(fds[fileno]);
++}
++
++ssize_t hexagonfs_write(struct hexagonfs_fd **fds, int fileno, size_t size, const void *ptr)
++{
++	int phys = get_phys_fd(fds, fileno);
++	ssize_t ret;
++
++	if (phys < 0)
++		return phys;
++
++	ret = write(phys, ptr, size);
++
++	return ret < 0 ? -errno : ret;
++}
++
++int hexagonfs_fsync(struct hexagonfs_fd **fds, int fileno)
++{
++	int phys = get_phys_fd(fds, fileno);
++
++	if (phys < 0)
++		return phys;
++
++	return fsync(phys) ? -errno : 0;
++}
+diff --git a/hexagonrpcd/hexagonfs.h b/hexagonrpcd/hexagonfs.h
+index 7682604..b9ee392 100644
+--- a/hexagonrpcd/hexagonfs.h
++++ b/hexagonrpcd/hexagonfs.h
+@@ -73,6 +73,16 @@ int hexagonfs_open_root(struct hexagonfs_fd **fds, struct hexagonfs_dirent *root
+ int hexagonfs_openat(struct hexagonfs_fd **fds, int rootfd, int dirfd, const char *name);
+ int hexagonfs_close(struct hexagonfs_fd **fds, int fileno);
+ 
++/* Files opened for writing below the sensor registry directory only */
++extern const char *hexagonfs_registry_path;
++int hexagonfs_mapped_from_fd(int phys_fd, struct hexagonfs_fd **out);
++int hexagonfs_mapped_get_fd(struct hexagonfs_fd *fd);
++int hexagonfs_registry_create(struct hexagonfs_fd **fds, const char *name, bool append);
++int hexagonfs_registry_remove(const char *name);
++int hexagonfs_registry_rename(const char *from, const char *to);
++ssize_t hexagonfs_write(struct hexagonfs_fd **fds, int fileno, size_t size, const void *ptr);
++int hexagonfs_fsync(struct hexagonfs_fd **fds, int fileno);
++
+ int hexagonfs_fstat(struct hexagonfs_fd **fds, int fileno, struct stat *stats);
+ int hexagonfs_lseek(struct hexagonfs_fd **fds, int fileno, off_t pos, int whence);
+ int hexagonfs_readdir(struct hexagonfs_fd **fds, int fileno, size_t size, char *name);
+diff --git a/hexagonrpcd/hexagonfs_mapped.c b/hexagonrpcd/hexagonfs_mapped.c
+index fd28c8c..978ce17 100644
+--- a/hexagonrpcd/hexagonfs_mapped.c
++++ b/hexagonrpcd/hexagonfs_mapped.c
+@@ -351,3 +351,27 @@ struct hexagonfs_file_ops hexagonfs_mapped_sysfs_ops = {
+ 	.seek = mapped_seek,
+ 	.stat = mapped_sysfs_stat,
+ };
++
++int hexagonfs_mapped_from_fd(int phys_fd, struct hexagonfs_fd **out)
++{
++	struct mapped_ctx *ctx = calloc(1, sizeof(struct mapped_ctx));
++	struct hexagonfs_fd *fd = calloc(1, sizeof(struct hexagonfs_fd));
++
++	if (ctx == NULL || fd == NULL) {
++		free(ctx);
++		free(fd);
++		return -ENOMEM;
++	}
++
++	ctx->fd = phys_fd;
++	fd->ops = &hexagonfs_mapped_ops;
++	fd->data = ctx;
++	*out = fd;
++
++	return 0;
++}
++
++int hexagonfs_mapped_get_fd(struct hexagonfs_fd *fd)
++{
++	return ((struct mapped_ctx *) fd->data)->fd;
++}
+diff --git a/hexagonrpcd/interfaces/apps_std.def b/hexagonrpcd/interfaces/apps_std.def
+index 2fbbdb1..73f1887 100644
+--- a/hexagonrpcd/interfaces/apps_std.def
++++ b/hexagonrpcd/interfaces/apps_std.def
+@@ -25,14 +25,18 @@
+ #include <libhexagonrpc/interface.h>
+ 
+ HEXAGONRPC_DEFINE_REMOTE_METHOD(1, apps_std_freopen, 1, 0, 1, 1)
+-HEXAGONRPC_DEFINE_REMOTE_METHOD(2, apps_std_fflush, 8, 0, 0, 0)
++HEXAGONRPC_DEFINE_REMOTE_METHOD(2, apps_std_fflush, 1, 0, 0, 0)
+ HEXAGONRPC_DEFINE_REMOTE_METHOD(3, apps_std_fclose, 1, 0, 0, 0)
+ HEXAGONRPC_DEFINE_REMOTE_METHOD(4, apps_std_fread, 1, 0, 2, 1)
++HEXAGONRPC_DEFINE_REMOTE_METHOD(5, apps_std_fwrite, 1, 1, 2, 0)
+ HEXAGONRPC_DEFINE_REMOTE_METHOD(9, apps_std_fseek, 3, 0, 0, 0)
+ HEXAGONRPC_DEFINE_REMOTE_METHOD(19, apps_std_fopen_with_env, 0, 4, 1, 0)
++HEXAGONRPC_DEFINE_REMOTE_METHOD(23, apps_std_fsync, 1, 0, 0, 0)
++HEXAGONRPC_DEFINE_REMOTE_METHOD(24, apps_std_fremove, 0, 1, 0, 0)
+ HEXAGONRPC_DEFINE_REMOTE_METHOD(26, apps_std_opendir, 0, 1, 2, 0)
+ HEXAGONRPC_DEFINE_REMOTE_METHOD(27, apps_std_closedir, 2, 0, 0, 0)
+ HEXAGONRPC_DEFINE_REMOTE_METHOD(28, apps_std_readdir, 2, 0, 66, 0)
+ HEXAGONRPC_DEFINE_REMOTE_METHOD(31, apps_std_stat, 1, 1, 24, 0)
++HEXAGONRPC_DEFINE_REMOTE_METHOD(33, apps_std_frename, 1, 2, 0, 0)
+ 
+ #endif /* INTERFACE_APPS_STD_DEF */
+diff --git a/hexagonrpcd/listener.c b/hexagonrpcd/listener.c
+index e298688..7ce1177 100644
+--- a/hexagonrpcd/listener.c
++++ b/hexagonrpcd/listener.c
+@@ -142,7 +142,7 @@ static int return_for_next_invoke(int fd,
+ 				  struct fastrpc_io_buffer **decoded)
+ {
+ 	struct fastrpc_decoder_context *ctx;
+-	char inbufs[256];
++	static char inbufs[65536];
+ 	char *outbufs = NULL;
+ 	uint32_t inbufs_len;
+ 	uint32_t outbufs_len;
+@@ -164,7 +164,7 @@ static int return_for_next_invoke(int fd,
+ 				  *rctx, result,
+ 				  outbufs_len, outbufs,
+ 				  rctx, handle, sc,
+-				  &inbufs_len, 256, inbufs);
++				  &inbufs_len, sizeof(inbufs), inbufs);
+ 	if (ret) {
+ 		if (ret == -1)
+ 			perror("Could not fetch next FastRPC message");
+@@ -174,8 +174,8 @@ static int return_for_next_invoke(int fd,
+ 		goto err_free_outbufs;
+ 	}
+ 
+-	if (inbufs_len > 256) {
+-		fprintf(stderr, "Large (>256B) input buffers aren't implemented\n");
++	if (inbufs_len > sizeof(inbufs)) {
++		fprintf(stderr, "Large (>64KiB) input buffers aren't implemented\n");
+ 		ret = -1;
+ 		goto err_free_outbufs;
+ 	}
+@@ -233,6 +233,10 @@ static int invoke_requested_procedure(size_t n_ifaces,
+ 		return 1;
+ 	}
+ 
++	/* Methods from 31 up carry their number in the first input word */
++	if (method == 31 && REMOTE_SCALARS_INBUFS(sc) > 0 && decoded[0].s >= 4)
++		method = *(const uint32_t *) decoded[0].p;
++
+ 	if (method >= ifaces[handle]->n_procs) {
+ 		fprintf(stderr, "Unsupported method: %u (%08x)\n", method, sc);
+ 		*result = AEE_EUNSUPPORTED;
+diff --git a/hexagonrpcd/rpcd.c b/hexagonrpcd/rpcd.c
+index cc1f5cf..6efcc88 100644
+--- a/hexagonrpcd/rpcd.c
++++ b/hexagonrpcd/rpcd.c
+@@ -467,6 +467,7 @@ int main(int argc, char* argv[])
+ 		goto err_free_pids;
+ 	}
+ 
++	setvbuf(stdout, NULL, _IOLBF, 0);
+ 	printf("Starting %s (%s) on %s\n", argv[0], attach_sns? "INIT_ATTACH_SNS": "INIT_ATTACH", fastrpc_node);
+ 
+ 	fd = open(fastrpc_node, O_RDWR);
+diff --git a/hexagonrpcd/rpcd_builder.c b/hexagonrpcd/rpcd_builder.c
+index d374958..45bee6b 100644
+--- a/hexagonrpcd/rpcd_builder.c
++++ b/hexagonrpcd/rpcd_builder.c
+@@ -138,6 +138,7 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 	if (sns_reg != NULL) {
+ 		strcpy(sns_reg, prefix);
+ 		strcat(sns_reg, SENSORS_REGISTRY);
++		hexagonfs_registry_path = sns_reg;
+ 	}
+ 
+ 	if (sns_reg_config != NULL) {
+@@ -160,11 +161,14 @@ struct hexagonfs_dirent *construct_root_dir(const char *prefix, const char *dsp)
+ 	 * Some platforms need this in / and some need it in /mnt/vendor. Form
+ 	 * a hard link between both locations.
+ 	 */
++	/*
++	 * Galaxy Tab S7+: map the whole persist/sensors/registry directory, so
++	 * the SLPI also finds registry/../sns_reg_version next to the registry
++	 * (without it the SLPI rebuilds the registry and tries to write it).
++	 */
+ 	persist_dir = hfs_mkdir("persist", 1,
+ 				hfs_mkdir("sensors", 1,
+-					hfs_mkdir("registry", 1,
+-						hfs_map("registry", sns_reg)
+-					)
++					hfs_map("registry", sns_reg)
+ 				)
+ 		      );
+ 

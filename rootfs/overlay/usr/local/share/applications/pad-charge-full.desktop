@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Charge to 100% this time
+Name[ko]=이번만 100% 충전
+Exec=sh -c 'notify-send -t 5000 "충전" "$(/usr/local/bin/pad-charge-limit once 2>&1)"'
+Icon=battery-full-charged-symbolic
+Terminal=false
+Categories=Utility;

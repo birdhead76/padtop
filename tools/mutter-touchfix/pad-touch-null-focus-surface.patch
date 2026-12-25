@@ -1,0 +1,16 @@
+Description: wayland/touch: skip touches whose focus surface is gone
+ After a surface is destroyed or touches are cancelled, focus_surface is NULL
+ until the finger is lifted. touch_can_grab_surface() then crashes gnome-shell.
+ The same check exists in upstream main.
+--- a/src/wayland/meta-wayland-touch.c
++++ b/src/wayland/meta-wayland-touch.c
+@@ -656,6 +656,9 @@
+ {
+   MetaWaylandSurface *subsurface;
+ 
++  if (!touch_info->focus_surface)
++    return FALSE;
++
+   if (touch_info->focus_surface->surface == surface)
+     return TRUE;
+ 

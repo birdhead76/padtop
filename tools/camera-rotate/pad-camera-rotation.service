@@ -1,0 +1,12 @@
+[Unit]
+Description=Tell the camera how the screen is turned
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/local/bin/pad-camera-rotation
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

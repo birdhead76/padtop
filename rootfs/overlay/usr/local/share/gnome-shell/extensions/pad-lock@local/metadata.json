@@ -1,0 +1,13 @@
+{
+  "uuid": "pad-lock@local",
+  "name": "Pad lock screen stays on",
+  "description": "Locking does not blank the screen; tb-powerkey suspends after a minute without input.",
+  "shell-version": [
+    "50"
+  ],
+  "session-modes": [
+    "user",
+    "unlock-dialog"
+  ],
+  "version": 1
+}

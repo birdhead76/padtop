@@ -1,0 +1,15 @@
+#!/usr/bin/python3
+"""화면 회전: 누를 때마다 가로 <-> 세로. 인수로 방향을 직접 줄 수도 있다(normal, 90, 180, 270)."""
+import re, subprocess, sys
+
+out = subprocess.run(["gdctl", "show"], capture_output=True, text=True, check=True).stdout
+mode = re.search(r"\d+x\d+@[\d.]+", out).group(0)
+scale = re.search(r"Scale: ([\d.]+)", out).group(1)
+now = re.search(r"Transform: (\S+)", out).group(1)
+args = [a for a in sys.argv[1:] if a != "--verify"]
+new = args[0] if args else ("90" if now in ("normal", "180") else "normal")
+cmd = ["gdctl", "set"] + (["--verify"] if "--verify" in sys.argv else [])
+cmd += ["--logical-monitor", "--primary", "--scale", scale, "--transform", new,
+        "--monitor", "DSI-1", "--mode", mode]
+print(now, "->", new, mode)
+sys.exit(subprocess.run(cmd).returncode)

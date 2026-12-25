@@ -1,0 +1,15 @@
+systemd-sysv systemd-resolved chrony dbus-user-session libpam-systemd polkitd udev kmod
+sudo locales tzdata language-pack-ko bash-completion less nano vim-tiny curl ca-certificates git python3 python3-gi
+openssh-server network-manager wpasupplicant wireless-regdb iproute2 iputils-ping iw rfkill bluez usbutils pciutils
+e2fsprogs dosfstools exfatprogs parted evtest libinput-tools
+gnome-shell gdm3 gnome-session gnome-control-center gnome-settings-daemon nautilus ptyxis gnome-text-editor epiphany-browser
+xwayland xdg-desktop-portal-gnome gvfs dconf-cli yaru-theme-icon adwaita-icon-theme fonts-noto-cjk ibus-hangul
+pipewire-audio wireplumber alsa-utils alsa-ucm-conf libcanberra-pulse lsp-plugins-ladspa systemd-coredump rtkit
+libgl1-mesa-dri mesa-vulkan-drivers mesa-utils kmscube
+btop build-essential patch clinfo dnsmasq-base ffmpeg flatpak fonts-noto-cjk-extra fonts-noto-core gdb gnome-connections gnome-shell-ubuntu-extensions gnome-snapshot gstreamer1.0-gl gstreamer1.0-gtk4 gstreamer1.0-libav gstreamer1.0-libcamera gstreamer1.0-plugins-bad gstreamer1.0-plugins-extra gstreamer1.0-tools htop hunspell-ko i2c-tools jq ladspa-sdk language-pack-gnome-ko libcamera-ipa libcamera-tools libclc-22-dev libegl-dev libgl-dev libnotify-bin libspa-0.2-libcamera libva-x11-2 libvulkan-dev libwebkit2gtk-4.1-0 libxkbcommon-dev mesa-opencl-icd nemo nemo-fileroller net-tools ocl-icd-libopencl1 python3-numpy remmina rsync timgm6mb-soundfont v4l-utils vainfo wl-clipboard xclip xz-utils
+gnome-remote-desktop
+avahi-daemon
+gnome-keyring
+libgtk2.0-0t64
+xxhash
+squashfs-tools

@@ -1,0 +1,2 @@
+# 센서 칩(SLPI)에 파일을 제공하는 hexagonrpcd를 장치가 나타날 때 켠다
+KERNEL=="fastrpc-sdsp", GROUP="fastrpc", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hexagonrpcd-sdsp.service"

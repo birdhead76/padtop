@@ -1,0 +1,20 @@
+#!/bin/sh
+# Valve's native arm64 Steam client in /data/steam. Source: tools/steam
+S=/data/steam
+[ -x "$S/steamrtarm64/steam" ] || { echo "Steam is not in $S" >&2; exit 1; }
+[ -d "$S/game" ] || mkdir -p "$S/game"
+# Keep ~/.steam on the internal storage too (only moved while Steam is closed)
+if [ -d "$HOME/.steam" ] && [ ! -L "$HOME/.steam" ] && [ ! -e "$S/.steam" ] &&
+   ! pgrep -u "$(id -u)" -x steam >/dev/null; then
+	cp -a "$HOME/.steam" "$S/.steam.new" && mv "$S/.steam.new" "$S/.steam" &&
+		mv "$HOME/.steam" "$HOME/.steam.old" && ln -s "$S/.steam" "$HOME/.steam" &&
+		rm -rf "$HOME/.steam.old"
+fi
+export LD_LIBRARY_PATH="$S/steamrtarm64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+cd "$S" || exit 1
+# 42 = Steam updated itself and asks to be started again
+while :; do
+	"$S/steamrtarm64/steam" "$@"
+	r=$?
+	[ $r -eq 42 ] || exit $r
+done

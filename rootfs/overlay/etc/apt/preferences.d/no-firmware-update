@@ -1,0 +1,5 @@
+# 펌웨어와 부트로더를 바꾸는 도구를 설치하지 않는다(사용자 결정, 2026-12-24).
+# 되돌리기: 이 파일을 지우고 systemctl unmask fwupd.service fwupd-refresh.service fwupd-refresh.timer
+Package: fwupd* gnome-firmware* firmware-updater* flash-kernel* piboot-try*
+Pin: release *
+Pin-Priority: -1

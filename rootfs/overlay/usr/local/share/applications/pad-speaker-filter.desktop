@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Speaker Filter On/Off
+Name[ko]=스피커 보정 켜기/끄기
+Comment=Turn the speaker filter on or off
+Comment[ko]=스피커 보정을 켜거나 끕니다
+Exec=/usr/local/bin/pad-speaker-filter toggle
+Icon=audio-speakers
+Categories=AudioVideo;Audio;
+Keywords=sound;speaker;filter;소리;스피커;

@@ -1,0 +1,2 @@
+# libcamera가 카메라 원본 영상을 색 있는 영상으로 바꿀 때 쓰는 메모리
+SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660", TAG+="uaccess"

@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+# 전원 버튼 짧게 누르기
+#   화면이 꺼져 있으면: 화면을 켠다
+#   충전기가 꽂혀 있으면: 화면만 끈다 (절전 중에는 드라이버가 충전을 끄기 때문)
+#   충전기가 없으면: 절전한다
+# 잠긴 화면에서 1분 동안 입력이 없으면 위와 같이 절전하거나(충전 중에는) 화면만 끈다
+# GNOME 쪽 버튼 동작은 power-button-action='nothing'으로 꺼 둔다.
+import glob
+import os
+import struct
+import sys
+import time
+
+from gi.repository import Gio, GLib
+
+EVENT_FMT = "qqHHi"
+EVENT_LEN = struct.calcsize(EVENT_FMT)
+ONLINE = os.environ.get("PAD_CHARGER_ONLINE", "/sys/class/power_supply/pm8150b-charger/online")
+MUTTER = ("org.gnome.Mutter.DisplayConfig", "/org/gnome/Mutter/DisplayConfig", "org.freedesktop.DBus.Properties")
+LOGIND = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")
+SETTLE_MS = 300
+LOCK_IDLE_MS = int(os.environ.get("PAD_LOCK_IDLE_MS", 60000))
+SAVER = ("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver")
+IDLE = ("org.gnome.Mutter.IdleMonitor", "/org/gnome/Mutter/IdleMonitor/Core", "org.gnome.Mutter.IdleMonitor")
+DRY = bool(os.environ.get("PAD_POWERKEY_DRY"))  # 시험용: 절전하지 않고 기록만
+AFTER_RESUME = 3  # 초. 깨우려고 누른 버튼이 다시 재우지 않게 한다
+
+session = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+loop = GLib.MainLoop()
+ignore = False
+down = None
+turned_on = 0.0   # 화면이 마지막으로 켜진 시각
+buf = b""
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+def get_mode():
+    v = GLib.Variant("(ss)", (MUTTER[0], "PowerSaveMode"))
+    return session.call_sync(*MUTTER, "Get", v, None, 0, 2000, None).unpack()[0]
+
+
+def set_mode(m):
+    v = GLib.Variant("(ssv)", (MUTTER[0], "PowerSaveMode", GLib.Variant("i", m)))
+    session.call_sync(*MUTTER, "Set", v, None, 0, 5000, None)
+
+
+def charging():
+    # 읽지 못하면 충전 중으로 본다: 화면만 끄는 쪽이 안전하다
+    try:
+        with open(ONLINE) as f:
+            return f.read().strip() != "0"
+    except OSError as e:
+        say("충전 상태를 읽지 못함:", e)
+        return True
+
+
+def listen_again():
+    global ignore
+    ignore = False
+    return False
+
+
+def on_display(_bus, _sender, _path, _iface, _signal, params):
+    # 잠금 화면 등에서 GNOME이 스스로 끈 화면은, 버튼을 누르는 순간 GNOME이 먼저 켠다
+    global turned_on
+    if params.unpack()[1].get("PowerSaveMode") == 0:
+        turned_on = time.time()
+
+
+def on_sleep(_bus, _sender, _path, _iface, _signal, params):
+    global ignore
+    if params.unpack()[0]:
+        ignore = True
+    else:
+        GLib.timeout_add_seconds(AFTER_RESUME, listen_again)
+
+
+def rest(why):
+    # 충전 중이면 화면만 끄고, 아니면 절전한다
+    global ignore
+    if charging():
+        say(why + "충전 중: 화면만 끄기")
+        set_mode(3)
+        return
+    say(why + "절전")
+    if DRY:
+        return
+    ignore = True
+    system.call_sync(*LOGIND, "Suspend", GLib.Variant("(b)", (False,)), None, 0, 10000, None)
+
+
+def on_idle(_bus, _sender, _path, _iface, _signal, params):
+    global ignore
+    if params.unpack()[0] != idle_watch or ignore:
+        return
+    try:
+        locked = session.call_sync(*SAVER, "GetActive", None, None, 0, 2000, None).unpack()[0]
+        if locked and (get_mode() == 0 or not charging()):
+            rest("잠긴 채 입력 없음: ")
+    except GLib.Error as e:
+        ignore = False
+        say("실패:", e.message)
+
+
+def short_press(pressed):
+    global ignore
+    if ignore:
+        say("무시: 절전에 들어가는 중이거나 막 깨어남")
+        return
+    try:
+        mode = get_mode()
+        if mode == 0 and turned_on >= pressed - 0.5:
+            say("이 버튼으로 GNOME이 이미 화면을 켬")
+        elif mode != 0:
+            say("화면 켜기")
+            set_mode(0)
+        else:
+            rest("")
+    except GLib.Error as e:
+        ignore = False
+        say("실패:", e.message)
+
+
+def on_input(fd, _cond):
+    global buf, down
+    try:
+        chunk = os.read(fd, EVENT_LEN * 16)
+    except OSError as e:
+        say("버튼 장치 읽기 끝:", e)
+        chunk = b""
+    if not chunk:
+        loop.quit()  # systemd가 다시 켠다
+        return False
+    buf += chunk
+    while len(buf) >= EVENT_LEN:
+        sec, usec, typ, code, val = struct.unpack(EVENT_FMT, buf[:EVENT_LEN])
+        buf = buf[EVENT_LEN:]
+        if typ != 1 or code != 116:
+            continue
+        t = sec + usec / 1e6
+        if val == 1:
+            down = t
+        elif val == 0 and down is not None:
+            if 0 <= t - down < 1.5:
+                # GNOME이 화면을 켰다는 신호가 도착할 시간을 준다
+                GLib.timeout_add(SETTLE_MS, short_press, down)
+            down = None
+    return True
+
+
+while not (found := sorted(glob.glob(os.environ.get("PAD_POWERKEY_DEV", "/dev/input/by-path/*pwrkey-event")))):
+    time.sleep(1)
+fd = os.open(found[0], os.O_RDONLY)
+system.signal_subscribe(LOGIND[0], LOGIND[2], "PrepareForSleep", LOGIND[1], None, 0, on_sleep)
+session.signal_subscribe(MUTTER[0], MUTTER[2], "PropertiesChanged", MUTTER[1], None, 0, on_display)
+session.signal_subscribe(IDLE[0], IDLE[2], "WatchFired", IDLE[1], None, 0, on_idle)
+idle_watch = session.call_sync(*IDLE, "AddIdleWatch", GLib.Variant("(t)", (LOCK_IDLE_MS,)), None, 0, 5000, None).unpack()[0]
+GLib.io_add_watch(fd, GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, on_input)
+loop.run()
+sys.exit(1)

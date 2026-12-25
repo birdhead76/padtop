@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube AV1 끄기",
+  "version": "1.0",
+  "description": "유튜브가 AV1 대신 VP9/H.264로 보내게 해서 태블릿의 영상 칩을 쓰게 한다.",
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.youtube.com/*",
+        "*://*.youtube-nocookie.com/*"
+      ],
+      "js": [
+        "no-av1.js"
+      ],
+      "run_at": "document_start",
+      "all_frames": true,
+      "world": "MAIN"
+    }
+  ]
+}

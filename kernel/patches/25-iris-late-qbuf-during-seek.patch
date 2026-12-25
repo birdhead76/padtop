@@ -1,0 +1,25 @@
+media: iris: do not queue capture buffers while only one queue runs
+
+A buffer returned late during a seek was given to the firmware between
+the two streamoffs and came back after vb2 had taken it away.
+
+--- a/drivers/media/platform/qcom/iris/iris_vdec.c
++++ b/drivers/media/platform/qcom/iris/iris_vdec.c
+@@ -454,6 +454,17 @@
+ 		return 0;
+ 	}
+ 
++	/*
++	 * While a seek has stopped only the bitstream queue, the capture queue
++	 * still counts as streaming, but its own streamoff will not flush the
++	 * firmware any more. A buffer handed over now would come back after
++	 * vb2 took it away ("error in ftb done"). Keep it until both run.
++	 */
++	if (buf->type == BUF_OUTPUT && inst->state != IRIS_INST_STREAMING) {
++		buf->attr |= BUF_ATTR_DEFERRED;
++		return 0;
++	}
++
+ 	if (buf->type == BUF_INPUT) {
+ 		cur_buf_ns = ktime_get_ns();
+ 

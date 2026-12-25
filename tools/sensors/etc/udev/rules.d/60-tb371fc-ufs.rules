@@ -1,0 +1,7 @@
+# 내부 저장소(UFS): userdata만 쓴다. 나머지는 쓰기 금지이고 파일 관리자에도 보이지 않게 한다.
+# init에서 이미 막지만 늦게 나타난 경우를 위해 한 번 더 막는다. sda 전체는 막으면 userdata도 막히므로 제외.
+SUBSYSTEM!="block", GOTO="tb_ufs_end"
+DEVPATH!="*1d84000.ufs*", GOTO="tb_ufs_end"
+ENV{UDISKS_IGNORE}="1"
+ENV{DEVTYPE}=="partition", ENV{PARTNAME}!="userdata", ACTION=="add", RUN+="/usr/sbin/blockdev --setro $devnode"
+LABEL="tb_ufs_end"

@@ -1,0 +1,3 @@
+# 키보드 커버를 안 붙여도 커버의 터치패드가 항상 보여서 GNOME이 노트북으로 여기고
+# 자동 회전을 끈다. 커버를 쓰게 되면 이 파일을 지울 것.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="hid-over-i2c 17EF:6175 Touchpad", ENV{LIBINPUT_IGNORE_DEVICE}="1"

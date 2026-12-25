@@ -1,0 +1,172 @@
+#!/usr/bin/python3
+"""충전기를 꽂으면 '충전 중' 또는 '고속 충전 중'을 GNOME 알림으로 보여 준다.
+
+고속 충전은 충전기와 USB PD 9V 계약이 맺어진 상태를 말한다.
+꽂을 때 한 번만 잠깐 보여 주고 지운다(목록에도 남기지 않는다). 그 뒤 상태가
+바뀌어도 다시 띄우지 않는다. 알림을 누르면 충전 상태 앱이 열린다.
+--once 는 지금 상태를 한 줄로 출력하고 끝낸다.
+"""
+import glob
+import os
+import socket
+import sys
+import time
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+PSY = os.environ.get("PAD_PSY_DIR", "/sys/class/power_supply")
+BUS = "org.freedesktop.Notifications"
+OBJ = "/org/freedesktop/Notifications"
+FAST_UV = 8500000
+SHOW_S = 5          # 알림을 보여 주는 시간
+UNPLUGGED_S = 15    # 이보다 짧게 끊긴 것(접촉 불량, 절전)은 뺀 것으로 치지 않는다
+
+
+def read(dev, name, default=""):
+    for path in glob.glob(f"{PSY}/{dev}/{name}"):
+        try:
+            with open(path) as f:
+                return f.read().strip()
+        except OSError:
+            pass
+    return default
+
+
+def number(dev, name):
+    try:
+        return int(read(dev, name))
+    except ValueError:
+        return 0
+
+
+def state():
+    """(종류, 제목, 내용). 종류: off, idle, normal, fast, full"""
+    if read("pm8150b-charger", "online", "0") == "0":
+        return "off", "", ""
+    pct = number("mm8013", "capacity")
+    # 연료 게이지는 충전 전류를 음수로 알린다
+    ua = -number("mm8013", "current_now")
+    watt = ua * number("mm8013", "voltage_now") / 1e12
+    volt = number("tcpm-source-psy-*", "voltage_now")
+    status = read("pm8150b-charger", "status")
+    supply = f"{volt / 1e6:.0f}V 충전기" if volt else "충전기"
+    if status == "Full":
+        return "full", "충전 완료", f"{pct}% · {supply}"
+    if "[inhibit-charge]" in read("pm8150b-charger", "charge_behaviour"):
+        return "full", "배터리 보호 중", f"{pct}% · 충전을 멈추고 충전기로만 씁니다"
+    if status != "Charging":
+        return "idle", "충전 안 됨", f"{pct}% · {supply}는 연결되어 있습니다"
+    if ua <= 0:
+        return "idle", "충전기 전력이 모자랍니다", f"{pct}% · 쓰는 전력이 더 많아 배터리가 줄고 있습니다"
+    body = f"{pct}% · {supply} · 배터리로 {watt:.1f}W"
+    if volt >= FAST_UV:
+        return "fast", "고속 충전 중", body
+    return "normal", "충전 중", body
+
+
+class Notifier:
+    ICON = {"idle": "battery-caution-symbolic", "full": "battery-full-charged-symbolic"}
+
+    def __init__(self):
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        self.id = 0
+        self.pending = 0
+        # 켜질 때 이미 꽂혀 있으면 알리지 않는다
+        self.shown = read("pm8150b-charger", "online", "0") != "0"
+        self.off_since = None
+        self.bus.signal_subscribe(BUS, BUS, "NotificationClosed", OBJ, None,
+                                  Gio.DBusSignalFlags.NONE, self.closed)
+        # 커널 uevent. 받기만 하므로 관리자 권한이 필요 없다
+        self.sock = socket.socket(socket.AF_NETLINK, socket.SOCK_DGRAM | socket.SOCK_NONBLOCK, 15)
+        self.sock.bind((0, 1))
+        GLib.io_add_watch(self.sock.fileno(), GLib.IO_IN, self.uevent)
+        GLib.timeout_add_seconds(60, self.tick)
+        self.later()
+
+    def call(self, method, args):
+        try:
+            return self.bus.call_sync(BUS, OBJ, BUS, method, args, None,
+                                      Gio.DBusCallFlags.NONE, 5000, None)
+        except GLib.Error as e:
+            print("알림 실패:", e.message, flush=True)
+            return None
+
+    def closed(self, _bus, _sender, _path, _iface, _signal, args):
+        if args.unpack()[0] == self.id:
+            self.id = 0
+
+    def uevent(self, *_):
+        hit = False
+        while True:
+            try:
+                hit |= b"SUBSYSTEM=power_supply" in self.sock.recv(8192)
+            except BlockingIOError:
+                break
+            except OSError:
+                hit = True      # 밀려서 놓친 것이 있다
+                break
+        if hit:
+            self.later()
+        return True
+
+    def later(self):
+        # 꽂은 뒤 PD 협상과 전류가 자리 잡는 데 몇 초 걸린다
+        if read("pm8150b-charger", "online", "0") == "0":
+            self.update()
+        elif not self.pending:
+            self.pending = GLib.timeout_add_seconds(5, self.settled)
+
+    def settled(self):
+        self.pending = 0
+        self.update()
+        return False
+
+    def tick(self):
+        self.update()
+        return True
+
+    def update(self):
+        kind, title, body = state()
+        now = time.monotonic()      # 절전 시간은 들어가지 않는다
+        if kind == "off":
+            if self.off_since is None:
+                self.off_since = now
+            self.close()
+            return
+        if self.off_since is not None:
+            if now - self.off_since >= UNPLUGGED_S:
+                self.shown = False
+            self.off_since = None
+        if self.shown:
+            return
+        self.shown = True
+        print(title, body, flush=True)
+        hints = {
+            "desktop-entry": GLib.Variant("s", "local.pad.Charge"),
+            "suppress-sound": GLib.Variant("b", True),
+            "transient": GLib.Variant("b", True),
+        }
+        r = self.call("Notify", GLib.Variant(
+            "(susssasa{sv}i)",
+            ("충전", self.id, self.ICON.get(kind, "battery-good-charging-symbolic"),
+             title, body, [], hints, -1)))
+        if r:
+            self.id = r.unpack()[0]
+            GLib.timeout_add_seconds(SHOW_S, self.close)
+
+    def close(self):
+        if self.id:
+            self.call("CloseNotification", GLib.Variant("(u)", (self.id,)))
+            self.id = 0
+        return False
+
+
+if __name__ == "__main__":
+    if "--once" in sys.argv:
+        print(*state(), sep=" | ")
+    else:
+        keep = Notifier()
+        GLib.MainLoop().run()

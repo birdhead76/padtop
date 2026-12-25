@@ -1,0 +1,64 @@
+From: tb371fc <tb371fc@localhost>
+Date: Thu, 24 Dec 2026 07:45:00 +0900
+Subject: [PATCH] media: i2c: hi1339: fix the gain register and the colour order
+
+The driver wrote the analogue gain to 0x0204. The stock camera stack uses
+0x0212, and there the signal follows gain = 1 + code / 16 exactly. Writing
+0x0204 also overwrote the 0x00c0 of the mode tables, which lowered the signal
+and made it nonlinear.
+
+With the right gain the two equal, and brightest, phases are (0,0) and (1,1)
+in both modes, so those are green. The ratios to green of (1,0) and (0,1) are
+0.505 and 0.400, which is the stock tuning's TL84 white point (R/G 0.513,
+B/G 0.391) with red at (1,0). Report SGBRG10. This replaces the SRGGB10 of
+patch 12, which was measured with the wrong gain register.
+
+---
+--- a/drivers/media/i2c/hi1339.c
++++ b/drivers/media/i2c/hi1339.c
+@@ -51,13 +51,14 @@
+ #define HI1339_EXPOSURE_MARGIN		4
+ #define HI1339_EXPOSURE_DEFAULT		0x0d00
+ /*
+- * Analogue gain is the low byte of 0x0204 (the mode tables write 0x00c0
+- * there; 0x0212 has no effect, measured on the TB371FC 2026-12-17).
+- * Hynix sensors use gain = 1 + code / 16, up to 16x at code 0xf0. The
++ * Analogue gain is 0x0212, as in the stock camera stack: gain = 1 + code / 16,
++ * up to 16x at code 0xf0 (measured on the TB371FC 2026-12-24: 7.7 to 123.6
++ * counts of signal). 0x0204 must keep the 0x00c0 of the mode tables, other
++ * values make the output wrong. The
+  * control is exposed as 16 * gain (16..256) so that it is linear in the
+  * gain, which is what libcamera assumes for a sensor without a helper.
+  */
+-#define HI1339_REG_ANALOG_GAIN		CCI_REG16(0x0204)
++#define HI1339_REG_ANALOG_GAIN		CCI_REG16(0x0212)
+ #define HI1339_ANALOG_GAIN_MIN		16
+ #define HI1339_ANALOG_GAIN_MAX		256
+ #define HI1339_ANALOG_GAIN_DEFAULT	16
+@@ -258,7 +259,7 @@
+ static void hi1339_update_format(const struct hi1339_mode *mode,
+ 				 struct v4l2_mbus_framefmt *fmt)
+ {
+-	fmt->code = MEDIA_BUS_FMT_SRGGB10_1X10;
++	fmt->code = MEDIA_BUS_FMT_SGBRG10_1X10;
+ 	fmt->width = mode->width;
+ 	fmt->height = mode->height;
+ 	fmt->field = V4L2_FIELD_NONE;
+@@ -303,7 +304,7 @@
+ {
+ 	if (code->index)
+ 		return -EINVAL;
+-	code->code = MEDIA_BUS_FMT_SRGGB10_1X10;
++	code->code = MEDIA_BUS_FMT_SGBRG10_1X10;
+ 	return 0;
+ }
+ 
+@@ -312,7 +313,7 @@
+ 				  struct v4l2_subdev_frame_size_enum *fse)
+ {
+ 	if (fse->index >= ARRAY_SIZE(hi1339_modes) ||
+-	    fse->code != MEDIA_BUS_FMT_SRGGB10_1X10)
++	    fse->code != MEDIA_BUS_FMT_SGBRG10_1X10)
+ 		return -EINVAL;
+ 	fse->min_width = hi1339_modes[fse->index].width;
+ 	fse->max_width = fse->min_width;
