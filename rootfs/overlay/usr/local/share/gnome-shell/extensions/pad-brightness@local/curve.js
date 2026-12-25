@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 birdhead76
+// SPDX-License-Identifier: GPL-2.0-or-later
 // 조도(lux) → 화면 밝기(0..1, 백라이트 전류 비율). GNOME 없이 시험할 수 있게 따로 둔다.
 // 표의 값은 순정 값이 아니라 직접 정한 것. 너무 밝거나 어두우면 여기를 고친다.
 export const CURVE = [

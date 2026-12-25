@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 birdhead76
+// SPDX-License-Identifier: GPL-2.0-or-later
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 

@@ -1,0 +1,66 @@
+# Licences of the files that have no SPDX line of their own (https://reuse.software).
+# A line in the file itself wins. The last entry that matches a path counts.
+version = 1
+
+[[annotations]]
+path = ["**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 birdhead76"
+SPDX-License-Identifier = "MIT"
+
+# Kernel code keeps the licence named in each file, and GPL-2.0-only where none is named
+[[annotations]]
+path = ["kernel/patches/**", "kernel/padtop-v7.3.patch", "kernel/tb371fc.config", "kernel/modules/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The authors named in the files, cyjin-yl, denzi2406, stoicocimihaita, birdhead76, and the Linux kernel contributors"
+SPDX-License-Identifier = "GPL-2.0-only"
+
+[[annotations]]
+path = ["kernel/boot/cmdline.txt"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 cyjin-yl, 2026 birdhead76"
+SPDX-License-Identifier = "AGPL-3.0-only"
+
+# Patches follow the program they change. iio-sensor-proxy is version 3 only
+[[annotations]]
+path = ["tools/sensors/patches/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The authors of hexagonrpc, libssc and iio-sensor-proxy, cyjin-yl, denzi2406, birdhead76"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = ["tools/sensors/patches/iio-sensor-proxy*"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The iio-sensor-proxy contributors, birdhead76"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = ["tools/libcamera-af/*.patch"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The libcamera contributors, birdhead76"
+SPDX-License-Identifier = "LGPL-2.1-or-later"
+
+[[annotations]]
+path = ["tools/mutter-touchfix/*.patch"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The mutter contributors, birdhead76"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+[[annotations]]
+path = ["tools/ding-touch/*.patch"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The Desktop Icons NG contributors, birdhead76"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = ["tools/vaapi/*.patch"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 denzi2406, 2026 birdhead76"
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ["rootfs/overlay/usr/local/share/gnome-shell/extensions/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "The GNOME Shell contributors, 2026 birdhead76"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+

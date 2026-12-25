@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 birdhead76
+// SPDX-License-Identifier: GPL-2.0-or-later
 // GNOME의 전원 관리(gsd-power)는 ActiveChanged(true) 신호를 받는 즉시 화면을 끈다.
 // 그 신호만 보내지 않으면 잠금은 그대로 되고 화면은 켜져 있다.
 // 잠글 때 화면을 검게 칠하는 효과(fadeToBlack)도 뺀다.

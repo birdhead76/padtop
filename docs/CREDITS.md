@@ -47,3 +47,14 @@ PadTop is mostly a careful assembly of other people's work. This lists what we u
 ## 한국어 요약
 
 위 표가 참고한 프로젝트와 가져온 내용입니다. 특히 **cyjin-yl의 TB371FC 포팅**이 이 프로젝트의 바탕이고, 영상 칩은 denzi2406, 고속 충전은 stoicocimihaita의 작업을 이어받았습니다. "Our own findings"는 이 태블릿에서 직접 찾아 고친 문제들입니다.
+
+## Licenses of the main sources
+
+| Project | License |
+|---|---|
+| Linux kernel, and the kernel patches of every project here | GPL-2.0-only |
+| cyjin-yl/tb371fc-mainline, own tools and settings | AGPL-3.0-only |
+| denzi2406/tab-s7plus-linux | GPL-2.0-only; its `vaapi-msm` MIT |
+| stoicocimihaita/ubuntu-desktop-lenovo-q706f, scripts | GPL-3.0 |
+
+Which license applies to which file here: see the table in [README.md](../README.md#license) and [REUSE.toml](../REUSE.toml).

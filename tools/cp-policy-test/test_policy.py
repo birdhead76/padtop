@@ -1,4 +1,6 @@
 #!/usr/bin/python3 -I
+# SPDX-FileCopyrightText: 2026 birdhead76
+# SPDX-License-Identifier: GPL-3.0-only
 """pad-cp-policy against a simulated charger, pump and battery (no hardware)."""
 import importlib.machinery
 import importlib.util

@@ -60,8 +60,21 @@ This stands on other people's work, above all [cyjin-yl's TB371FC mainline port]
 
 ## License
 
-**MIT License** ([LICENSE](LICENSE)) for everything we wrote ourselves: scripts, configuration, small tools and documentation.
+**MIT License** ([LICENSE](LICENSE)) for what we wrote ourselves: build scripts, most configuration, small tools and documentation.
 
-Parts built on other projects keep the license of those projects, because it cannot be changed by us: everything in `kernel/` is GPL-2.0 ([kernel/LICENSE](kernel/LICENSE)), and patches and modified files for GNOME, libcamera, PipeWire, the sensor programs and the video driver follow each original project.
+Parts that build on other projects keep the license of those projects:
+
+| Part | License |
+|---|---|
+| `kernel/` patches, modules, device trees, configuration | GPL-2.0-only |
+| `kernel/boot/init`, `kernel/boot/cmdline.txt` and the ALSA files `TB371FC*.conf`, based on cyjin-yl's | AGPL-3.0-only |
+| `pad-cp-policy` and its test, after stoicocimihaita's | GPL-3.0-only |
+| GNOME Shell extensions, mutter patches | GPL-2.0-or-later |
+| Sensor patches | GPL-3.0-or-later; the iio-sensor-proxy one GPL-3.0-only |
+| Desktop icons patch | GPL-3.0-only |
+| libcamera patch | LGPL-2.1-or-later |
+| VA-API patch, PipeWire camera plugin | MIT, by their authors |
+
+Each file names its license, or [REUSE.toml](REUSE.toml) does; the texts are in [LICENSES](LICENSES). Lenovo, Qualcomm, Ubuntu, GNOME, Steam and other names are trademarks of their owners. This project is not affiliated with any of them.
 
 Made by birdhead76 together with Claude AI agent.

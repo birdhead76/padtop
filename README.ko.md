@@ -45,6 +45,8 @@
 
 ## 라이선스
 
-직접 만든 스크립트, 설정, 도구, 문서는 **MIT License**입니다([LICENSE](LICENSE)). 다른 프로젝트를 바탕으로 한 부분은 원래 라이선스를 따릅니다. `kernel/` 폴더는 GPL-2.0([kernel/LICENSE](kernel/LICENSE))이고, 패치와 수정한 파일은 각 원본 프로젝트의 라이선스입니다.
+직접 만든 빌드 스크립트, 대부분의 설정, 도구, 문서는 **MIT License**입니다([LICENSE](LICENSE)). 다른 프로젝트를 바탕으로 한 부분은 원래 라이선스를 따릅니다: `kernel/`은 GPL-2.0, cyjin-yl의 것을 바탕으로 한 `init`·부팅 옵션·소리 설정은 AGPL-3.0, GNOME·센서·libcamera 패치는 각각 GPL/LGPL입니다. 자세한 표는 [README.md](README.md#license)에 있습니다.
+
+레노버, 퀄컴, 우분투, GNOME, Steam 등은 각 회사와 단체의 상표이며, 이 프로젝트는 그들과 관계가 없습니다.
 
 birdhead76과 Claude AI agent가 함께 만들었습니다.

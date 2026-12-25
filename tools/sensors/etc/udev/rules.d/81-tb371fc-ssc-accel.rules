@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 denzi2406 (tab-s7plus-linux)
+# SPDX-FileCopyrightText: 2026 birdhead76
+# SPDX-License-Identifier: GPL-2.0-only
 # 자동 회전용 가속도 센서만 사용. 센서의 +X가 화면(가로) 위쪽이라 90도 돌려 맞춘다(2026-12-24 실측)
 SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{IIO_SENSOR_PROXY_TYPE}="ssc-accel"
 SUBSYSTEM=="misc", KERNEL=="fastrpc-sdsp", ENV{ACCEL_MOUNT_MATRIX}="0, 1, 0; -1, 0, 0; 0, 0, 1"

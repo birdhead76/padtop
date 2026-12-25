@@ -1,4 +1,7 @@
 #!/usr/bin/python3 -I
+# SPDX-FileCopyrightText: 2026 stoicocimihaita (q706f-cp-policy, the idea)
+# SPDX-FileCopyrightText: 2026 birdhead76
+# SPDX-License-Identifier: GPL-3.0-only
 # pad-cp-policy: USB PD PPS voltage control for the SMB1396 charge pump of the
 # TB371FC. After the idea of q706f-cp-policy (stoicocimihaita/
 # ubuntu-desktop-lenovo-q706f), rewritten for one pump and a voltage loop.
