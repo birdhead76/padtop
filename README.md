@@ -18,7 +18,7 @@ PadTop turns the **Lenovo Xiaoxin Pad Pro 12.7 2023 (TB371FC**, Snapdragon 870) 
 
 | Part | State |
 |---|---|
-| Display 2944x1840, touch, on-screen keyboard | works |
+| Display 2944x1840, touch, on-screen keyboard | works. The fix for the Hangul key after choosing English in the keyboard menu was tested on a PC only, not yet on the tablet |
 | GPU (Adreno 650, Freedreno) | works; Blender's rendered viewport on Vulkan hangs the GPU |
 | Wi-Fi, Bluetooth | works |
 | Speakers (4), one built-in microphone | works, with speaker protection |
@@ -26,7 +26,7 @@ PadTop turns the **Lenovo Xiaoxin Pad Pro 12.7 2023 (TB371FC**, Snapdragon 870) 
 | Rotation and light sensors, automatic brightness | works (needs your own firmware files) |
 | Hardware video decoding (H.264, HEVC, VP9) | works, also for YouTube in Chrome |
 | USB-C hub: Ethernet, USB 3 storage, keyboard, mouse | works |
-| Charging | 9 V 3 A USB PD, about 12 W into the battery |
+| Charging | 9 V 3 A USB PD, about 12 W into the battery. The app icon shows the level and the charging speed |
 | Suspend | works; about 90 mA in one 10-minute test. The battery does not charge while suspended |
 | Face unlock of the lock screen | works in normal light; **no photo protection**, fails in the dark |
 | x86-64 Linux games through Steam + FEX | one game tested |
