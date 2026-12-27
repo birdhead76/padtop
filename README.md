@@ -23,6 +23,7 @@ PadTop turns the **Lenovo Xiaoxin Pad Pro 12.7 2023 (TB371FC**, Snapdragon 870) 
 | Wi-Fi, Bluetooth | works |
 | Speakers (4), one built-in microphone | works, with speaker protection |
 | Front and rear cameras, rear autofocus | works |
+| Voice button for Claude Code and the Claude app | works, not switched on by default: [docs/voice-button.md](docs/voice-button.md) |
 | Rotation and light sensors, automatic brightness | works (needs your own firmware files) |
 | Hardware video decoding (H.264, HEVC, VP9) | works, also for YouTube in Chrome |
 | USB-C hub: Ethernet, USB 3 storage, keyboard, mouse | works |

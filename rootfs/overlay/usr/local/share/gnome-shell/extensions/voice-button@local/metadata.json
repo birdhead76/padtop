@@ -1,0 +1,9 @@
+{
+  "uuid": "voice-button@local",
+  "name": "Voice Button",
+  "description": "터미널이나 클로드 앱을 쓸 때 마이크 버튼을 띄운다. 누르면 터미널에는 스페이스, 클로드 앱에는 Ctrl+D가 입력돼 음성 입력이 시작/전송된다.",
+  "shell-version": [
+    "50"
+  ],
+  "version": 1
+}

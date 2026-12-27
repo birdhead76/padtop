@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=마이크 버튼
+Comment=하단바에 들어간 클로드 마이크 버튼을 다시 꺼낸다
+Exec=gdbus call --session --dest org.gnome.Shell --object-path /local/VoiceButton --method local.VoiceButton.Show
+Icon=audio-input-microphone
+Terminal=false
+StartupNotify=false
+NoDisplay=false
